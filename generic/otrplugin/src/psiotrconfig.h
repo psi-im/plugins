@@ -29,9 +29,7 @@
 #include <QWidget>
 
 class OptionAccessingHost;
-class AccountInfoAccessingHost;
 class QButtonGroup;
-class QComboBox;
 class QCheckBox;
 class QStandardItemModel;
 class QTableView;
@@ -51,19 +49,14 @@ const QVariant DEFAULT_END_WHEN_OFFLINE = QVariant(true);
 // ---------------------------------------------------------------------------
 
 /**
- * This dialog appears in the 'Plugins' section of the Psi configuration.
+ * OTR settings for the account selected on the Security page.
  */
 class ConfigDialog : public QWidget {
     Q_OBJECT
 
 public:
-    ConfigDialog(OtrMessaging *otr, OptionAccessingHost *optionHost, AccountInfoAccessingHost *accountInfo,
+    ConfigDialog(OtrMessaging *otr, OptionAccessingHost *optionHost, const QString &accountId,
                  QWidget *parent = nullptr);
-
-private:
-    OtrMessaging             *m_otr;
-    OptionAccessingHost      *m_optionHost;
-    AccountInfoAccessingHost *m_accountInfo;
 };
 
 // ---------------------------------------------------------------------------
@@ -75,11 +68,10 @@ class ConfigOtrWidget : public QWidget {
     Q_OBJECT
 
 public:
-    ConfigOtrWidget(OptionAccessingHost *optionHost, OtrMessaging *otr, QWidget *parent = nullptr);
+    ConfigOtrWidget(OptionAccessingHost *optionHost, QWidget *parent = nullptr);
 
 private:
     OptionAccessingHost *m_optionHost;
-    OtrMessaging        *m_otr;
 
     QButtonGroup *m_policy;
 
@@ -98,7 +90,7 @@ class FingerprintWidget : public QWidget {
     Q_OBJECT
 
 public:
-    FingerprintWidget(OtrMessaging *otr, QWidget *parent = nullptr);
+    FingerprintWidget(OtrMessaging *otr, const QString &accountId, QWidget *parent = nullptr);
 
 protected:
     void updateData();
@@ -108,6 +100,7 @@ private:
     QTableView         *m_table;
     QStandardItemModel *m_tableModel;
     QList<Fingerprint>  m_fingerprints;
+    QString             m_accountId;
 
 private slots:
     void deleteKnownKey();
@@ -126,18 +119,17 @@ class PrivKeyWidget : public QWidget {
     Q_OBJECT
 
 public:
-    PrivKeyWidget(AccountInfoAccessingHost *accountInfo, OtrMessaging *otr, QWidget *parent);
+    PrivKeyWidget(OtrMessaging *otr, const QString &accountId, QWidget *parent);
 
 protected:
     void updateData();
 
 private:
-    AccountInfoAccessingHost *m_accountInfo;
-    OtrMessaging             *m_otr;
-    QTableView               *m_table;
-    QStandardItemModel       *m_tableModel;
-    QHash<QString, QString>   m_keys;
-    QComboBox                *m_accountBox;
+    OtrMessaging       *m_otr;
+    QTableView         *m_table;
+    QStandardItemModel *m_tableModel;
+    QString             m_accountId;
+    QString             m_fingerprint;
 
 private slots:
     void deleteOwnKey();

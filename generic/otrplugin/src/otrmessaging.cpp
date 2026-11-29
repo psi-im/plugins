@@ -33,7 +33,7 @@ namespace {
     QString formatFingerprint(const QByteArray &fingerprint)
     {
         if (fingerprint.size() != 20)
-            return { };
+            return {};
 
         const QByteArray hex = fingerprint.toHex().toUpper();
         QStringList      groups;
@@ -84,9 +84,9 @@ void OtrMessaging::deleteKey(const QString &account) { m_impl->deleteKey(account
 
 void OtrMessaging::generateKey(const QString &account) { m_impl->generateKey(account); }
 
-void OtrMessaging::startSession(const QString &account, const QString &contact)
+bool OtrMessaging::startSession(const QString &account, const QString &contact)
 {
-    m_impl->startSession(account, contact);
+    return m_impl->startSession(account, contact);
 }
 
 void OtrMessaging::endSession(const QString &account, const QString &contact) { m_impl->endSession(account, contact); }
@@ -95,6 +95,8 @@ void OtrMessaging::expireSession(const QString &account, const QString &contact)
 {
     m_impl->expireSession(account, contact);
 }
+
+void OtrMessaging::clearSessions(const QString &account) { m_impl->clearSessions(account); }
 
 void OtrMessaging::startSMP(const QString &account, const QString &contact, const QString &question,
                             const QString &secret)

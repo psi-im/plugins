@@ -98,7 +98,8 @@ public:
 
     /** Reports a protocol notification which was not rendered inline. */
     virtual void notifyUser(const QString &account, const QString &contact, const QString &message,
-                            const OtrNotifyType &type) = 0;
+                            const OtrNotifyType &type)
+        = 0;
 
     /** Displays an OTR system message; returns true when it was handled inline. */
     virtual bool displayOtrMessage(const QString &account, const QString &contact, const QString &message) = 0;
@@ -188,13 +189,16 @@ public:
     void generateKey(const QString &account);
 
     /** Starts an explicit OTR negotiation with @p contact. */
-    void startSession(const QString &account, const QString &contact);
+    bool startSession(const QString &account, const QString &contact);
 
     /** Sends OTR disconnect messages and returns the conversation to plaintext. */
     void endSession(const QString &account, const QString &contact);
 
     /** Drops local secure state without sending a disconnect message. */
     void expireSession(const QString &account, const QString &contact);
+
+    /** Drops the OTR sessions of one account, or of every account when empty. */
+    void clearSessions(const QString &account = {});
 
     /** Starts SMP for the active encrypted session, optionally with a question. */
     void startSMP(const QString &account, const QString &contact, const QString &question, const QString &secret);

@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.10.0)
+
 unset(_HDRS)
 unset(_UIS)
 unset(_SRCS)
@@ -6,7 +8,6 @@ unset(PLUGIN)
 
 set(PLUGIN otrplugin)
 project(${PLUGIN})
-cmake_minimum_required(VERSION 3.10.0)
 if(POLICY CMP0071)
     cmake_policy(SET CMP0071 NEW)
 endif()
@@ -14,6 +15,15 @@ if(POLICY CMP0074)
     cmake_policy(SET CMP0074 NEW)
 endif()
 set(CMAKE_AUTOMOC TRUE)
+# Parent builds already provide USE_QT6. Standalone package builds can
+# provide only QT_DEFAULT_MAJOR_VERSION, while the SDK reads USE_QT6.
+if(NOT DEFINED USE_QT6)
+    if(QT_DEFAULT_MAJOR_VERSION STREQUAL "5")
+        set(USE_QT6 OFF)
+    else()
+        set(USE_QT6 ON)
+    endif()
+endif()
 
 if(CMAKE_VERSION GREATER_EQUAL 3.20)
     cmake_path(SET ABS_PLUGINS_ROOT_DIR NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../..")
@@ -21,10 +31,10 @@ else()
     get_filename_component(ABS_PLUGINS_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 endif()
 set(PLUGINS_ROOT_DIR "${ABS_PLUGINS_ROOT_DIR}" CACHE STRING "Plugins root path. Path where include directory placed")
-set(CMAKE_MODULE_PATH
-    ${CMAKE_MODULE_PATH}
-    ${CMAKE_CURRENT_LIST_DIR}/cmake
-    ${PLUGINS_ROOT_DIR}/cmake/modules
+list(APPEND CMAKE_MODULE_PATH
+    "${CMAKE_CURRENT_LIST_DIR}/cmake"
+    "${PLUGINS_ROOT_DIR}/cmake/modules"
+    "${ABS_PLUGINS_ROOT_DIR}/cmake/modules"
 )
 find_package(PsiPluginsApi REQUIRED)
 include(${PsiPluginsApi_DIR}/variables.cmake)
@@ -39,12 +49,6 @@ if(NOT PLUGINS_INSTALL_PATH)
     else()
         set(PLUGINS_INSTALL_PATH "${CMAKE_INSTALL_PREFIX}/${PLUGINS_PATH}")
     endif()
-endif()
-
-if(USE_QT6 OR (NOT DEFINED QT_DEFAULT_MAJOR_VERSION))
-    set(QT_DEFAULT_MAJOR_VERSION 6)
-else()
-    set(QT_DEFAULT_MAJOR_VERSION 5)
 endif()
 
 include_directories(

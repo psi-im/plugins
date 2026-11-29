@@ -21,14 +21,12 @@
  */
 
 #include "psiotrconfig.h"
-#include "accountinfoaccessinghost.h"
 #include "optionaccessinghost.h"
 
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QComboBox>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
@@ -50,16 +48,15 @@ namespace psiotr {
 
 //-----------------------------------------------------------------------------
 
-ConfigDialog::ConfigDialog(OtrMessaging *otr, OptionAccessingHost *optionHost, AccountInfoAccessingHost *accountInfo,
-                           QWidget *parent) :
-    QWidget(parent), m_otr(otr), m_optionHost(optionHost), m_accountInfo(accountInfo)
+ConfigDialog::ConfigDialog(OtrMessaging *otr, OptionAccessingHost *optionHost, const QString &accountId,
+                           QWidget *parent) : QWidget(parent)
 {
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
     QTabWidget  *tabWidget  = new QTabWidget(this);
 
-    tabWidget->addTab(new FingerprintWidget(m_otr, tabWidget), tr("Known Keys"));
-    tabWidget->addTab(new PrivKeyWidget(m_accountInfo, m_otr, tabWidget), tr("Own Keys"));
-    tabWidget->addTab(new ConfigOtrWidget(m_optionHost, m_otr, tabWidget), tr("Configuration"));
+    tabWidget->addTab(new FingerprintWidget(otr, accountId, tabWidget), tr("Known Keys"));
+    tabWidget->addTab(new PrivKeyWidget(otr, accountId, tabWidget), tr("Own Keys"));
+    tabWidget->addTab(new ConfigOtrWidget(optionHost, tabWidget), tr("Configuration"));
 
     mainLayout->addWidget(tabWidget);
     setLayout(mainLayout);
@@ -67,12 +64,12 @@ ConfigDialog::ConfigDialog(OtrMessaging *otr, OptionAccessingHost *optionHost, A
 
 //=============================================================================
 
-ConfigOtrWidget::ConfigOtrWidget(OptionAccessingHost *optionHost, OtrMessaging *otr, QWidget *parent) :
-    QWidget(parent), m_optionHost(optionHost), m_otr(otr)
+ConfigOtrWidget::ConfigOtrWidget(OptionAccessingHost *optionHost, QWidget *parent) :
+    QWidget(parent), m_optionHost(optionHost)
 {
     QVBoxLayout *layout = new QVBoxLayout(this);
 
-    QGroupBox   *policyGroup  = new QGroupBox(tr("OTR encryption policy"), this);
+    QGroupBox   *policyGroup  = new QGroupBox(tr("OTR policy for all accounts"), this);
     QVBoxLayout *policyLayout = new QVBoxLayout(policyGroup);
 
     m_policy = new QButtonGroup(policyGroup);
@@ -116,16 +113,9 @@ ConfigOtrWidget::ConfigOtrWidget(OptionAccessingHost *optionHost, OtrMessaging *
 
     m_endWhenOffline->setChecked(endWhenOfflineOption);
 
-    updateOptions();
-
-    // TODO: update after stopping support of Ubuntu Xenial:
-    connect(m_policy, SIGNAL(buttonClicked(int)), this, SLOT(updateOptions()));
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 7, 0)
-    connect(m_endWhenOffline, &QCheckBox::stateChanged, this, &ConfigOtrWidget::updateOptions);
-#else
-    connect(m_endWhenOffline, &QCheckBox::checkStateChanged, this, &ConfigOtrWidget::updateOptions);
-#endif
+    for (auto *button : m_policy->buttons())
+        connect(button, &QAbstractButton::clicked, this, &ConfigOtrWidget::updateOptions);
+    connect(m_endWhenOffline, &QCheckBox::toggled, this, &ConfigOtrWidget::updateOptions);
 }
 
 // ---------------------------------------------------------------------------
@@ -136,14 +126,13 @@ void ConfigOtrWidget::updateOptions()
 
     m_optionHost->setPluginOption(OPTION_POLICY, policy);
     m_optionHost->setPluginOption(OPTION_END_WHEN_OFFLINE, m_endWhenOffline->checkState() == Qt::Checked);
-    m_otr->setPolicy(policy);
 }
 
 //=============================================================================
 
-FingerprintWidget::FingerprintWidget(OtrMessaging *otr, QWidget *parent) :
+FingerprintWidget::FingerprintWidget(OtrMessaging *otr, const QString &accountId, QWidget *parent) :
     QWidget(parent), m_otr(otr), m_table(new QTableView(this)), m_tableModel(new QStandardItemModel(this)),
-    m_fingerprints()
+    m_accountId(accountId)
 {
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
@@ -190,15 +179,16 @@ void FingerprintWidget::updateData()
         m_tableModel->setHorizontalHeaderLabels(headerLabels);
     }
 
-    m_fingerprints = m_otr->getFingerprints();
-    QListIterator<Fingerprint> fingerprintIt(m_fingerprints);
-    int                        fpIndex = 0;
-    while (fingerprintIt.hasNext()) {
+    m_fingerprints.clear();
+    const auto fingerprints = m_otr->getFingerprints();
+    for (const auto &fp : fingerprints) {
+        if (fp.account != m_accountId)
+            continue;
         QList<QStandardItem *> row;
-        Fingerprint            fp = fingerprintIt.next();
 
-        QStandardItem *item = new QStandardItem(m_otr->humanAccount(fp.account));
-        item->setData(QVariant(fpIndex));
+        auto *item = new QStandardItem(m_otr->humanAccount(fp.account));
+        item->setData(int(m_fingerprints.size()));
+        m_fingerprints.append(fp);
 
         row.append(item);
         row.append(new QStandardItem(fp.username));
@@ -207,8 +197,6 @@ void FingerprintWidget::updateData()
         row.append(new QStandardItem(m_otr->getMessageStateString(fp.account, fp.username)));
 
         m_tableModel->appendRow(row);
-
-        fpIndex++;
     }
 
     m_table->setModel(m_tableModel);
@@ -330,29 +318,14 @@ void FingerprintWidget::contextMenu(const QPoint &pos)
 
 //=============================================================================
 
-PrivKeyWidget::PrivKeyWidget(AccountInfoAccessingHost *accountInfo, OtrMessaging *otr, QWidget *parent) :
-    QWidget(parent), m_accountInfo(accountInfo), m_otr(otr), m_table(new QTableView(this)),
-    m_tableModel(new QStandardItemModel(this)), m_keys()
+PrivKeyWidget::PrivKeyWidget(OtrMessaging *otr, const QString &accountId, QWidget *parent) :
+    QWidget(parent), m_otr(otr), m_table(new QTableView(this)), m_tableModel(new QStandardItemModel(this)),
+    m_accountId(accountId)
 {
-    QVBoxLayout *mainLayout = new QVBoxLayout(this);
-
-    m_accountBox = new QComboBox(this);
-
-    QString id;
-    int     accountIndex = 0;
-    while ((id = m_accountInfo->getId(accountIndex)) != "-1") {
-        m_accountBox->addItem(m_accountInfo->getName(accountIndex), QVariant(id));
-        accountIndex++;
-    }
-
-    QPushButton *generateButton = new QPushButton(tr("Generate new key"), this);
+    auto *mainLayout     = new QVBoxLayout(this);
+    auto *generateButton = new QPushButton(tr("Generate new key"), this);
     connect(generateButton, &QPushButton::clicked, this, &PrivKeyWidget::generateNewKey);
-
-    QHBoxLayout *generateLayout = new QHBoxLayout();
-    generateLayout->addWidget(m_accountBox);
-    generateLayout->addWidget(generateButton);
-
-    mainLayout->addLayout(generateLayout);
+    mainLayout->addWidget(generateButton, 0, Qt::AlignLeft);
     mainLayout->addWidget(m_table);
 
     QPushButton *deleteButton = new QPushButton(tr("Delete"), this);
@@ -391,18 +364,10 @@ void PrivKeyWidget::updateData()
         m_tableModel->setHorizontalHeaderLabels(headerLabels);
     }
 
-    m_keys = m_otr->getPrivateKeys();
-    QHash<QString, QString>::iterator keyIt;
-    for (keyIt = m_keys.begin(); keyIt != m_keys.end(); ++keyIt) {
-        QList<QStandardItem *> row;
-
-        QStandardItem *accItem = new QStandardItem(m_otr->humanAccount(keyIt.key()));
-        accItem->setData(QVariant(keyIt.key()));
-
-        row.append(accItem);
-        row.append(new QStandardItem(keyIt.value()));
-
-        m_tableModel->appendRow(row);
+    m_fingerprint = m_otr->getPrivateKeys().value(m_accountId);
+    if (!m_fingerprint.isEmpty()) {
+        m_tableModel->appendRow(
+            { new QStandardItem(m_otr->humanAccount(m_accountId)), new QStandardItem(m_fingerprint) });
     }
 
     m_table->setModel(m_tableModel);
@@ -419,55 +384,26 @@ void PrivKeyWidget::deleteOwnKey()
         return;
     }
 
-    bool       keyRemoved = false;
-    const auto indexes    = m_table->selectionModel()->selectedRows(1);
-    for (auto selectIndex : indexes) {
-        const QString fpr(m_tableModel->item(selectIndex.row(), 1)->text());
-        const QString account(m_tableModel->item(selectIndex.row(), 0)->data().toString());
-
-        QString msg(tr("Are you sure you want to delete the following key?") + "\n\n" + tr("Account: ")
-                    + m_otr->humanAccount(account) + "\n" + tr("Fingerprint: ") + fpr);
-
-        QMessageBox mb(QMessageBox::Question, tr("Confirm action"), msg, QMessageBox::Yes | QMessageBox::No, this,
-                       Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
-
-        if (mb.exec() == QMessageBox::Yes) {
-            m_otr->deleteKey(account);
-            keyRemoved = true;
-        }
-    }
-
-    if (keyRemoved)
+    const auto message
+        = tr("Delete the OTR key for %1?\n\nFingerprint: %2").arg(m_otr->humanAccount(m_accountId), m_fingerprint);
+    if (QMessageBox::question(this, tr("Confirm action"), message) == QMessageBox::Yes) {
+        m_otr->deleteKey(m_accountId);
         updateData();
+    }
 }
 
 //-----------------------------------------------------------------------------
 
 void PrivKeyWidget::generateNewKey()
 {
-    int accountIndex = m_accountBox->currentIndex();
-
-    if (accountIndex == -1) {
-        return;
-    }
-
-    QString accountName(m_accountBox->currentText());
-    QString accountId(m_accountBox->itemData(accountIndex).toString());
-
-    if (m_keys.contains(accountId)) {
-        QString msg(tr("Are you sure you want to overwrite the following key?") + "\n\n" + tr("Account: ") + accountName
-                    + "\n" + tr("Fingerprint: ") + m_keys.value(accountId));
-
-        QMessageBox mb(QMessageBox::Question, tr("Confirm action"), msg, QMessageBox::Yes | QMessageBox::No, this,
-                       Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
-
-        if (mb.exec() == QMessageBox::No) {
+    if (!m_fingerprint.isEmpty()) {
+        const auto message
+            = tr("Replace the OTR key for %1?\n\nFingerprint: %2").arg(m_otr->humanAccount(m_accountId), m_fingerprint);
+        if (QMessageBox::question(this, tr("Confirm action"), message) != QMessageBox::Yes)
             return;
-        }
     }
 
-    m_otr->generateKey(accountId);
-
+    m_otr->generateKey(m_accountId);
     updateData();
 }
 

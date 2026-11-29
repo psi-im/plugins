@@ -30,7 +30,7 @@ QCA::SecureArray secureUtf8(const QString &value)
 QString formatFingerprint(const QByteArray &fingerprint)
 {
     if (fingerprint.size() != 20)
-        return { };
+        return {};
 
     const QByteArray hex = fingerprint.toHex().toUpper();
     QStringList      groups;
@@ -288,21 +288,21 @@ QString OtrInternal::encryptMessage(const QString &account, const QString &conta
 {
     Conversation *ctx = conversation(account, contact, true);
     if (!ctx)
-        return { };
+        return {};
 
-    const QcaOtr::OutgoingResult outgoing
-        = ctx->session->prepareOutgoing(message.toUtf8(), 0, m_callback->humanAccountPublic(account).toUtf8());
+    const QcaOtr::OutgoingResult outgoing = ctx->session->prepareOutgoing(
+        message.toUtf8(), activePeer(ctx), m_callback->humanAccountPublic(account).toUtf8());
 
     if (outgoing.status == QcaOtr::OutgoingStatus::Finished) {
         displayProtocolError(
             account, contact,
             QObject::tr("Your message was not sent. Either end your private conversation, or restart it."));
-        return { };
+        return {};
     }
-    if (outgoing.status == QcaOtr::OutgoingStatus::Error || outgoing.messages.isEmpty()) {
+    if (outgoing.status != QcaOtr::OutgoingStatus::Encrypted || outgoing.messages.isEmpty()) {
         displayProtocolError(account, contact,
                              QObject::tr("Encrypting message to %1 failed.\nThe message was not sent.").arg(contact));
-        return { };
+        return {};
     }
 
     if (outgoing.peerInstance != 0)
@@ -456,7 +456,7 @@ void OtrInternal::deleteKey(const QString &account)
         return;
     QString error;
     if (!m_profile->removeIdentity(account.toUtf8(), &error)) {
-        displayProtocolError(account, { }, QObject::tr("Cannot delete OTR private key: %1").arg(error));
+        displayProtocolError(account, {}, QObject::tr("Cannot delete OTR private key: %1").arg(error));
         return;
     }
 
@@ -498,22 +498,21 @@ void OtrInternal::generateKey(const QString &account)
     infoMb.exec();
 }
 
-void OtrInternal::startSession(const QString &account, const QString &contact)
+bool OtrInternal::startSession(const QString &account, const QString &contact)
 {
     Conversation *ctx = conversation(account, contact, true);
     if (!ctx)
-        return;
+        return false;
+
+    const auto outgoing = ctx->session->startNegotiation(m_callback->humanAccountPublic(account).toUtf8());
+    if (outgoing.status != QcaOtr::OutgoingStatus::Negotiation || outgoing.messages.isEmpty())
+        return false;
 
     ctx->forcedFinished = false;
     ctx->smpSucceeded   = false;
     m_callback->stateChange(account, contact, psiotr::OTR_STATECHANGE_GOINGSECURE);
-    const QcaOtr::OutgoingResult outgoing
-        = ctx->session->startNegotiation(m_callback->humanAccountPublic(account).toUtf8());
-    if (outgoing.status == QcaOtr::OutgoingStatus::Error || outgoing.messages.isEmpty()) {
-        displayProtocolError(account, contact, QObject::tr("Could not start an OTR session."));
-        return;
-    }
     sendTransport(account, contact, outgoing.messages);
+    return true;
 }
 
 void OtrInternal::endSession(const QString &account, const QString &contact)
@@ -542,13 +541,31 @@ void OtrInternal::endSession(const QString &account, const QString &contact)
 void OtrInternal::expireSession(const QString &account, const QString &contact)
 {
     Conversation *ctx = conversation(account, contact, false);
-    if (!ctx || getMessageState(account, contact) != psiotr::OTR_MESSAGESTATE_ENCRYPTED)
+    if (!ctx)
         return;
-    const quint32 peer = activePeer(ctx);
-    if (peer != 0)
-        ctx->session->resetPeer(peer);
-    ctx->forcedFinished = true;
-    m_callback->stateChange(account, contact, psiotr::OTR_STATECHANGE_GONEINSECURE);
+    const bool wasSecure = getMessageState(account, contact) == psiotr::OTR_MESSAGESTATE_ENCRYPTED;
+    ctx->session->reset();
+    ctx->activePeerInstance = 0;
+    ctx->activeFingerprint.clear();
+    ctx->sessionId.clear();
+    ctx->forcedFinished = wasSecure;
+    ctx->smpSucceeded   = false;
+    if (wasSecure)
+        m_callback->stateChange(account, contact, psiotr::OTR_STATECHANGE_GONEINSECURE);
+}
+
+void OtrInternal::clearSessions(const QString &account)
+{
+    if (account.isEmpty()) {
+        m_conversations.clear();
+        return;
+    }
+    for (auto it = m_conversations.begin(); it != m_conversations.end();) {
+        if (it.value()->account == account)
+            it = m_conversations.erase(it);
+        else
+            ++it;
+    }
 }
 
 void OtrInternal::startSMP(const QString &account, const QString &contact, const QString &question,
@@ -559,8 +576,8 @@ void OtrInternal::startSMP(const QString &account, const QString &contact, const
         return;
     QVector<QByteArray>    messages;
     const QCA::SecureArray secure = secureUtf8(secret);
-    const bool             ok = question.isEmpty() ? ctx->session->startSmp(0, secure, &messages)
-                                                   : ctx->session->startSmp(0, question.toUtf8(), secure, &messages);
+    const bool             ok     = question.isEmpty() ? ctx->session->startSmp(0, secure, &messages)
+                                                       : ctx->session->startSmp(0, question.toUtf8(), secure, &messages);
     if (!ok) {
         m_callback->updateSMP(account, contact, -2);
         return;
@@ -640,7 +657,7 @@ QString OtrInternal::getSessionId(const QString &account, const QString &contact
 {
     const Conversation *ctx = conversation(account, contact);
     if (!ctx || ctx->sessionId.isEmpty())
-        return { };
+        return {};
 
     const int     half   = ctx->sessionId.size() / 2;
     const QString first  = QString::fromLatin1(ctx->sessionId.left(half).toHex());
@@ -653,7 +670,7 @@ psiotr::Fingerprint OtrInternal::getActiveFingerprint(const QString &account, co
 {
     Conversation *ctx = conversation(account, contact, false);
     if (!ctx || ctx->activeFingerprint.size() != 20)
-        return { };
+        return {};
 
     const QcaOtr::FingerprintRecord *record
         = m_profile->fingerprint(contact.toUtf8(), account.toUtf8(), ctx->activeFingerprint);

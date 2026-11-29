@@ -35,9 +35,12 @@ public:
     void                    deleteKey(const QString &account);
     void                    generateKey(const QString &account);
 
-    void startSession(const QString &account, const QString &contact);
+    bool startSession(const QString &account, const QString &contact);
     void endSession(const QString &account, const QString &contact);
     void expireSession(const QString &account, const QString &contact);
+
+    /** Drops the OTR sessions of one account, or of every account when empty. */
+    void clearSessions(const QString &account = {});
 
     void startSMP(const QString &account, const QString &contact, const QString &question, const QString &secret);
     void continueSMP(const QString &account, const QString &contact, const QString &secret);

@@ -1,40 +1,33 @@
-Off-the-Record Messaging Plugin for Psi IM
+Building OTR for Psi
 
-To compile the plugin you need to have installed the following libraries:
-    - Qt 5.x (https://www.qt.io/)
-    - libotr (https://otr.cypherpunks.ca/)
-    - TidyLib (http://tidy.sourceforge.net/)
+Use CMake, a C++20 compiler, Qt Widgets and Qt Xml, and QCA 3 for the selected
+Qt major version. The OTR engine is built from the bundled qca-otr source.
+Compile against the Psi plugin headers of the client that will load the module.
 
-Perform the following steps:
+With the Psi and plugins repositories checked out side by side, run these
+commands from the Psi checkout:
 
-- Get Psi+ and apply the patches to the latest sources of Psi. Therefore you can
-  use one of the scripts provided by Psi+.
+    cmake -S ../plugins/generic/otrplugin -B build/otr-plugin \
+          -DPLUGINS_ROOT_DIR="$PWD/plugins" -DUSE_QT6=ON
+    cmake --build build/otr-plugin
 
-- Make the Psi/Psi+ include files available to the plugin. To achieve this, copy
-  the psi-otr-X.X/ directory to the src/plugins/generic/ directory of your
-  patched Psi/Psi+ source tree.
- 
-- change to the psi-otr-X.X/ directory and run qmake to generate a Makefile:
-  $ qmake
+For Qt 5, set USE_QT6=OFF and make the QCA 3 Qt 5 package available to CMake.
+In standalone builds, QT_DEFAULT_MAJOR_VERSION can select Qt 5 or 6 when
+USE_QT6 is omitted. Builds from the plugins or Psi root use the top-level
+USE_QT6 setting.
 
-- Then run make to compile everything:
-  $ make
+On Linux, install the resulting libotrplugin.so in a Psi plugin directory,
+or link to the local build:
 
-The resulting binary is libotrplugin.so or otrplugin.dll. This file should be
-copied to the plugins subdirectory of the Psi+ resources:
-* /usr/lib/psi-plus/plugins/ or /usr/local/lib/psi-plus/plugins/ or
-  ~/.local/share/psi+/plugins on Linux-based and FreeBSD systems
-* C:\Program Files\Psi+\plugins\ or %PSI_PLUS_DIRECTORY%\plugins\
-  on MS Windows systems
+    mkdir -p ~/.local/share/psi/plugins
+    ln -s "$PWD/build/otr-plugin/libotrplugin.so" ~/.local/share/psi/plugins/
 
-Build and installation in Mac OS X is possible as well, but it requires some
-magic.
+Enable OTR under Options / Plugins. Open Options / Security and select an
+account to manage its OTR identity and fingerprints on the OTR tab. Select
+OTR from the Encryption menu in a direct chat to send protected messages.
 
-If you have successfully installed OTR plugin, do the following steps when you
-run Psi+ for the first time:
-- Enable the plugin in the 'Options'-->'Plugins' dialog and click on 'Apply'.
-- Set the OTR policy in the 'Config' Tab of the plugin options.
-  In most cases 'Automatically start private messaging' should be a good choice.
-- There is no button etc. to generate your private key. It will be generated
-  when it's needed. I.e. when you start your first private conversation.
-
+To exercise the real Psi chat and settings over loopback on Linux, configure
+Psi with BUILD_TESTING=ON, PSI_ENABLE_SERVERLESS_UI_TEST=ON, ENABLE_OMEMO=ON,
+and PSI_TEST_OTR_SOURCE pointing at the otrplugin source directory. Build the
+psi, serverless_ui_probe and serverless_ui_peer targets, then run the
+serverless_ui_otr CTest case.
