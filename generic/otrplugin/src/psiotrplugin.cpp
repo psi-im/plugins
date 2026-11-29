@@ -937,9 +937,16 @@ bool PsiOtrPlugin::incomingStanza(int accountIndex, const QDomElement &xml)
 
 bool PsiOtrPlugin::outgoingStanza(int accountIndex, QDomElement &xml)
 {
-    if (!otrEnabled() || !isDirectMessage(xml) || m_encryptionProvider->canDecrypt(accountIndex, xml)) {
+    // Only opportunistic discovery needs to alter an ordinary plaintext
+    // message. Manual mode must leave explicitly unencrypted sends alone.
+    if (!otrEnabled() || m_otrConnection->getPolicy() != OTR_POLICY_AUTO
+        || !isDirectMessage(xml) || m_encryptionProvider->canDecrypt(accountIndex, xml)) {
         return false;
     }
+    const auto contact = xml.attribute(QStringLiteral("to"));
+    if (contact.isEmpty() || isXep0364Peer(accountIndex, contact)
+        || m_otrDiscoveredEndpoints.contains(endpointKey(m_accountInfo->getId(accountIndex), contact)))
+        return false;
 
     auto body = messageBody(xml);
     if (body.isNull())
@@ -964,6 +971,17 @@ bool PsiOtrPlugin::outgoingStanza(int accountIndex, QDomElement &xml)
             body.appendChild(xml.ownerDocument().createTextNode(discovery));
     }
 
+    return false;
+}
+
+bool PsiOtrPlugin::appendingChatMessage(int, const QString &, QString &body, QDomElement &, bool)
+{
+    // Live, local history and MAM share this presentation hook. Strip only
+    // the OTR protocol marker, not arbitrary whitespace or user formatting.
+    // This must not feed replayed history into the live OTR state machine.
+    auto text = body.toUtf8();
+    if (QcaOtr::Negotiation::stripWhitespaceTag(&text))
+        body = QString::fromUtf8(text);
     return false;
 }
 
