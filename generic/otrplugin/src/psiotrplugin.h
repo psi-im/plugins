@@ -34,6 +34,7 @@
 #include "accountinfoaccessor.h"
 #include "applicationinfoaccessor.h"
 #include "contactinfoaccessor.h"
+#include "chattabaccessor.h"
 #include "encryptionmethodaccessor.h"
 #include "eventcreatinghost.h"
 #include "eventcreator.h"
@@ -78,12 +79,13 @@ class PsiOtrPlugin : public QObject,
                      public ContactInfoAccessor,
                      public IconFactoryAccessor,
                      public OtrCallback,
-                     public EncryptionMethodAccessor {
+                     public EncryptionMethodAccessor,
+                     public ChatTabAccessor {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.PsiOtrPlugin" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin PluginInfoProvider EventCreator OptionAccessor StanzaSender ApplicationInfoAccessor
                      PsiAccountController StanzaFilter ToolbarIconAccessor AccountInfoAccessor ContactInfoAccessor
-                         IconFactoryAccessor EncryptionMethodAccessor)
+                         IconFactoryAccessor EncryptionMethodAccessor ChatTabAccessor)
 
 public:
     PsiOtrPlugin();
@@ -119,6 +121,12 @@ public:
     // StanzaFilter
     bool incomingStanza(int accountIndex, const QDomElement &xml) override;
     bool outgoingStanza(int accountIndex, QDomElement &xml) override;
+
+    // ChatTabAccessor
+    void setupChatTab(QWidget *, int, const QString &) override { }
+    void setupGCTab(QWidget *, int, const QString &) override { }
+    bool appendingChatMessage(int account, const QString &contact, QString &body, QDomElement &html,
+                              bool local) override;
 
     // ToolbarIconAccessor
     QList<QVariantHash> getButtonParam() override;
