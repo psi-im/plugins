@@ -318,7 +318,12 @@ public:
     QString      id() const override { return QStringLiteral("otr"); }
     QString      name() const override { return QObject::tr("OTR"); }
     QIcon        icon() const override { return QIcon(QStringLiteral(":/otrplugin/otr_yes.png")); }
-    Capabilities capabilities() const override { return XmppStanza; }
+    Capabilities capabilities() const override
+    {
+        // XEP-0364 section 4.5 allows plaintext XEP-0184 delivery receipts;
+        // OTR cannot protect standalone chat states or displayed markers.
+        return XmppStanza | TextBodyOnly | PlaintextDeliveryReceipts;
+    }
     QStringList  features() const override
     {
         return plugin_->otrEnabled() ? QStringList { QString::fromLatin1(OtrNamespace) } : QStringList {};
