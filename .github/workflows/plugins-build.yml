@@ -30,7 +30,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/psi-im/psi.git "$RUNNER_TEMP/psi"
+          PSI_API_PIN="$(python3 -c 'import json; print(json.load(open("dependencies.lock.json"))["psi"]["commit"])')"
+          git init "$RUNNER_TEMP/psi"
+          git -C "$RUNNER_TEMP/psi" fetch --depth 1 https://github.com/psi-im/psi.git "$PSI_API_PIN"
+          git -C "$RUNNER_TEMP/psi" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/psi" rev-parse HEAD)" = "$PSI_API_PIN"
           test -f "$RUNNER_TEMP/psi/plugins/cmake/modules/variables.cmake"
           test -f "$RUNNER_TEMP/psi/plugins/include/applicationinfoaccessor.h"
 
