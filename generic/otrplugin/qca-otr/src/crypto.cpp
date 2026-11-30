@@ -5,7 +5,6 @@
 
 #include "qca-otr/crypto.h"
 
-#include <QtCrypto/qcaprovider.h>
 
 namespace QcaOtr {
 namespace {

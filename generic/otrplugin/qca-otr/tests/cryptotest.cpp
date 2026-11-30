@@ -7,7 +7,6 @@
 
 #include <QTest>
 #include <QtCrypto>
-#include <QtCrypto/qcaprovider.h>
 
 class CryptoTest : public QObject {
     Q_OBJECT
