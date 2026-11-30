@@ -62,10 +62,10 @@ void CryptoTest::fullWidthDsa()
     const auto publicKey = QcaOtr::dsaPublicKey(privateKey);
     const QByteArray digest(32, static_cast<char>(0xf0));
     // Independent fixture uses the entire 256-bit HMAC modulo q, not its
-    // leftmost 160 bits. Both old and new QCA must verify this signature.
+    // leftmost 160 bits. The fixed test nonce is 0x987654321abcdef.
     const QcaOtr::DsaSignature known {
-        fromHex("5efc0cc619eb450149884dab211beba0208f66478"),
-        fromHex("29291f222c42d415ef893cc42b69a56259a21e31")
+        fromHex("5efc0cc619eb450149884dab211beba0208f6647"),
+        fromHex("0c91f3f3676449c4f2a7bd7bb6075d46bba6d5f3")
     };
     QVERIFY(QcaOtr::dsaVerifyDigest(publicKey, digest, known));
     QcaOtr::DsaSignature signature;
@@ -84,6 +84,9 @@ void CryptoTest::fullWidthDsa()
         QCA::DSAPublicKey verifier(group, publicKey.y, provider->name());
         QVERIFY(!verifier.isNull());
         const QCA::SecureArray representative(QByteArray::fromHex("7449c2687ea509455d0fcdd25db1c05f9d771787"));
+        QVERIFY(verifier.verifyMessage(representative, QByteArray::fromHex(
+            "5efc0cc619eb450149884dab211beba0208f6647"
+            "0c91f3f3676449c4f2a7bd7bb6075d46bba6d5f3"), raw, QCA::IEEE_1363));
         QByteArray encoded;
         for (const auto &part : {signature.r, signature.s}) {
             auto bytes = part.toArray().toByteArray();
