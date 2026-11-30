@@ -4,6 +4,7 @@
  */
 
 #include "qca-otr/ake.h"
+#include "dsafixture.h"
 #include "qca-otr/codec.h"
 
 #include <QTest>
@@ -116,6 +117,8 @@ void AkeTest::signatureInputs()
     publicKey.domain.q = QCA::BigInteger(11);
     publicKey.domain.g = QCA::BigInteger(2);
     publicKey.y        = QCA::BigInteger(8);
+    QCOMPARE(QcaOtr::dsaPublicKeyFingerprint(publicKey).toHex(),
+             QByteArrayLiteral("69b8710fa263a4f067eef5404043c21dc88e534f"));
 
     const QCA::SecureArray m1(QByteArray::fromHex("fabfea340eddca81e5cef27fa7b5335313498b1ee3a1b9a1d49291e684835c2b"));
     QCOMPARE(QcaOtr::akeSignatureDigest(QCA::BigInteger(8), QCA::BigInteger(16), publicKey, 1, m1).toHex(),
@@ -130,15 +133,8 @@ void AkeTest::signatureInputs()
 
 void AkeTest::innerAuthenticator()
 {
-    QcaOtr::DsaPrivateKey privateKey;
-    privateKey.domain.p                  = QCA::BigInteger(23);
-    privateKey.domain.q                  = QCA::BigInteger(11);
-    privateKey.domain.g                  = QCA::BigInteger(2);
-    privateKey.x                         = QCA::BigInteger(3);
-    const QcaOtr::DsaPublicKey publicKey = QcaOtr::dsaPublicKey(privateKey);
-
-    QCOMPARE(QcaOtr::dsaPublicKeyFingerprint(publicKey).toHex(),
-             QByteArrayLiteral("69b8710fa263a4f067eef5404043c21dc88e534f"));
+    const auto privateKey = testDsaKey(3);
+    const auto publicKey = QcaOtr::dsaPublicKey(privateKey);
 
     const QCA::SecureArray macKey(
         QByteArray::fromHex("fabfea340eddca81e5cef27fa7b5335313498b1ee3a1b9a1d49291e684835c2b"));

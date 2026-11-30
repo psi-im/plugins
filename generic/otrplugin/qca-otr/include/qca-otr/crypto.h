@@ -35,6 +35,9 @@ struct DsaSignature {
     QCA::BigInteger s;
 };
 
+/** Provider supporting the OTR DSA signature contract, or an empty string. */
+QString dsaProvider();
+
 /** Derives the public key corresponding to @p privateKey. */
 DsaPublicKey dsaPublicKey(const DsaPrivateKey &privateKey);
 

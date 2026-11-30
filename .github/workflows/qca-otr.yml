@@ -5,19 +5,18 @@ on:
     paths:
       - 'generic/otrplugin/qca-otr/**'
       - '.github/workflows/qca-otr.yml'
+      - 'dependencies.lock.json'
   push:
     branches:
       - master
     paths:
       - 'generic/otrplugin/qca-otr/**'
       - '.github/workflows/qca-otr.yml'
+      - 'dependencies.lock.json'
   workflow_dispatch:
 
 permissions:
   contents: read
-
-env:
-  QCA_VERSION: 3.0.11
 
 jobs:
   test:
@@ -32,12 +31,23 @@ jobs:
       - name: Checkout plugins
         uses: actions/checkout@v4
 
+      - name: Resolve locked QCA release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+          qca = json.load(open("dependencies.lock.json"))["qca"]
+          print("QCA_TAG=" + qca["tag"])
+          print("QCA_COMMIT=" + qca["commit"])
+          PY
+
       - name: Install build dependencies
         shell: bash
         run: |
           sudo apt-get update
           if [[ '${{ matrix.qt }}' == '6' ]]; then
-            sudo apt-get install -y cmake ninja-build pkg-config qt6-base-dev libssl-dev libotr5-dev unzip curl
+            sudo apt-get install -y cmake ninja-build pkg-config qt6-base-dev libssl-dev libotr5-dev curl unzip
           else
             sudo apt-get install -y cmake ninja-build pkg-config qtbase5-dev libssl-dev libotr5-dev
           fi
@@ -47,39 +57,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG^{}" | cut -f1)"
+          if [[ -z "$object" ]]; then
+            object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG" | cut -f1)"
+          fi
+          test "$object" = "$QCA_COMMIT"
           mkdir qca-packages
-          curl -fL \
-            "https://github.com/psi-im/qca/releases/download/v${QCA_VERSION}/qca3-deb-ubuntu-24.04.zip" \
-            -o qca3.zip
+          curl -fL "https://github.com/psi-im/qca/releases/download/$QCA_TAG/qca3-deb-ubuntu-24.04.zip" -o qca3.zip
           unzip -q qca3.zip -d qca-packages
           sudo apt-get install -y ./qca-packages/*.deb
-
           plugin_dir=$(find /usr/lib -type d -path '*/qca3-qt6/crypto' -print -quit)
           test -n "$plugin_dir"
           echo "QCA_PLUGIN_PATH=$(dirname "$plugin_dir")" >> "$GITHUB_ENV"
 
-      - name: Checkout QCA3 for Qt5
-        if: matrix.qt == '5'
-        uses: actions/checkout@v4
-        with:
-          repository: psi-im/qca
-          ref: v${{ env.QCA_VERSION }}
-          path: qca
-
-      - name: Build and install QCA3 Qt5
+      - name: Build and install locked QCA3 Qt5
         if: matrix.qt == '5'
         shell: bash
         run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$QCA_TAG" https://github.com/psi-im/qca.git qca
+          test "$(git -C qca rev-parse HEAD)" = "$QCA_COMMIT"
           cmake -S qca -B qca-build -G Ninja \
-            -DBUILD_WITH_QT6=OFF \
-            -DBUILD_TESTS=OFF \
-            -DBUILD_TOOLS=OFF \
-            -DBUILD_PLUGINS=ossl \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/qca-install"
-          cmake --build qca-build
+            -DBUILD_WITH_QT6=OFF -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DBUILD_PLUGINS=ossl \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/qca-install"
+          cmake --build qca-build --parallel 2
           cmake --install qca-build
-
           echo "QCA_PREFIX=$PWD/qca-install" >> "$GITHUB_ENV"
           echo "QCA_PLUGIN_PATH=$PWD/qca-install/lib/qca3-qt5" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$PWD/qca-install/lib" >> "$GITHUB_ENV"
@@ -126,20 +128,20 @@ jobs:
             git
             mingw-w64-x86_64-pkgconf
 
-      # Build against the runner's actual OpenSSL and MinGW runtime instead
-      # of loading a released provider linked to a different DLL version.
-      - name: Checkout QCA for Qt5
-        uses: actions/checkout@v5
-        with:
-          repository: psi-im/qca
-          ref: 383776d3c3aa536b5397e2cb2265341e335b798c
-          path: qca
-          fetch-depth: 0
+      - name: Resolve locked QCA release
+        shell: pwsh
+        run: |
+          $lock = (Get-Content dependencies.lock.json -Raw | ConvertFrom-Json).qca
+          "QCA_TAG=$($lock.tag)" >> $env:GITHUB_ENV
+          "QCA_COMMIT=$($lock.commit)" >> $env:GITHUB_ENV
 
       - name: Build QCA3 Qt5 SDK
         shell: msys2 {0}
         run: |
           set -euo pipefail
+          # Build the locked release against the current MinGW/OpenSSL runtime.
+          git clone --depth 1 --branch "$QCA_TAG" https://github.com/psi-im/qca.git qca
+          test "$(git -C qca rev-parse HEAD)" = "$QCA_COMMIT"
           cmake -S qca -B qca-build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/qca-sdk" \
@@ -194,27 +196,18 @@ jobs:
         with:
           arch: x64
 
-      # Test-only source pin until a release contains native DSA.
-      - uses: actions/checkout@v5
-        with:
-          repository: psi-im/qca
-          ref: 383776d3c3aa536b5397e2cb2265341e335b798c
-          path: qca
-          fetch-depth: 0
-
-      - name: Build native-only QCA SDK
+      - name: Download locked native Windows QCA SDK
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cmake -S qca -B qca-native-build -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$pwd/qca-native-sdk" `
-            -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=ON `
-            -DBUILD_PLUGINS=wincrypto -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF `
-            -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
+          $lock = (Get-Content dependencies.lock.json -Raw | ConvertFrom-Json).qca
+          $object = gh api "repos/$($lock.repository)/git/ref/tags/$($lock.tag)" --jq '.object.sha'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build qca-native-build --parallel 2
+          if ($object -ne $lock.commit) { throw 'QCA release tag does not match dependency lock' }
+          gh release download $lock.tag --repo $lock.repository --pattern qca3-qt6-windows-x64.zip --dir qca-download
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --install qca-native-build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive qca-download/qca3-qt6-windows-x64.zip qca-native-sdk
 
       - name: Build and run OTR with native crypto
         shell: pwsh
@@ -222,13 +215,15 @@ jobs:
           QCA_OTR_REQUIRE_NATIVE_PROVIDER: "1"
           QT_FORCE_STDERR_LOGGING: "1"
         run: |
+          # The full release SDK ships several providers. Stage only the
+          # native provider, as Psi does, to exercise the CNG-only runtime.
           $provider = Get-ChildItem qca-native-sdk -Recurse -Filter '*qca-wincrypto*.dll' | Select-Object -First 1
           if (-not $provider) { throw 'Native crypto provider not installed' }
-          if (Get-ChildItem qca-native-sdk -Recurse -Filter '*qca-ossl*.dll') {
-            throw 'Unexpected OpenSSL provider in native SDK'
-          }
-          $env:QCA_PLUGIN_PATH = $provider.Directory.Parent.FullName
-          $env:PATH = "$pwd/qca-native-sdk/bin;$env:PATH"
+          New-Item -ItemType Directory -Force qca-native-runtime/crypto | Out-Null
+          Copy-Item qca-native-sdk/bin/qca3-qt6.dll qca-native-runtime
+          Copy-Item $provider.FullName qca-native-runtime/crypto
+          $env:QCA_PLUGIN_PATH = "$pwd/qca-native-runtime"
+          $env:PATH = "$pwd/qca-native-runtime;$env:PATH"
           cmake -S generic/otrplugin/qca-otr -B qca-otr-native-build -G Ninja `
             -DQT_DEFAULT_MAJOR_VERSION=6 -DQCA_OTR_BUILD_TESTS=ON `
             -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF -DCMAKE_BUILD_TYPE=Release `

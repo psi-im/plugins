@@ -5,20 +5,13 @@
 
 #include "qca-otr/akesession.h"
 
+#include "dsafixture.h"
+
 #include <QTest>
 #include <QtCrypto>
 
 namespace {
 
-QcaOtr::DsaPrivateKey toyKey(int x)
-{
-    QcaOtr::DsaPrivateKey key;
-    key.domain.p = QCA::BigInteger(23);
-    key.domain.q = QCA::BigInteger(11);
-    key.domain.g = QCA::BigInteger(2);
-    key.x        = QCA::BigInteger(x);
-    return key;
-}
 
 quint8 messageType(const QByteArray &message) { return message.size() >= 3 ? static_cast<quint8>(message.at(2)) : 0; }
 
@@ -48,8 +41,8 @@ void AkeSessionTest::completeHandshake()
     constexpr quint32 AliceInstance = 0x11111111;
     constexpr quint32 BobInstance   = 0x22222222;
 
-    const QcaOtr::DsaPrivateKey aliceKey = toyKey(3);
-    const QcaOtr::DsaPrivateKey bobKey   = toyKey(6);
+    const QcaOtr::DsaPrivateKey aliceKey = testDsaKey(3);
+    const QcaOtr::DsaPrivateKey bobKey   = testDsaKey(6);
     QcaOtr::AkeSession          alice(aliceKey, AliceInstance, BobInstance);
     QcaOtr::AkeSession          bob(bobKey, BobInstance, AliceInstance);
 
@@ -103,8 +96,8 @@ void AkeSessionTest::simultaneousInitiation()
     constexpr quint32 AliceInstance = 0x11111111;
     constexpr quint32 BobInstance   = 0x22222222;
 
-    QcaOtr::AkeSession alice(toyKey(3), AliceInstance, BobInstance);
-    QcaOtr::AkeSession bob(toyKey(6), BobInstance, AliceInstance);
+    QcaOtr::AkeSession alice(testDsaKey(3), AliceInstance, BobInstance);
+    QcaOtr::AkeSession bob(testDsaKey(6), BobInstance, AliceInstance);
 
     bool             aliceOk     = false;
     bool             bobOk       = false;
@@ -158,8 +151,8 @@ void AkeSessionTest::rejectsTamperingWithoutLosingState()
     constexpr quint32 AliceInstance = 0x11111111;
     constexpr quint32 BobInstance   = 0x22222222;
 
-    QcaOtr::AkeSession alice(toyKey(3), AliceInstance, BobInstance);
-    QcaOtr::AkeSession bob(toyKey(6), BobInstance, AliceInstance);
+    QcaOtr::AkeSession alice(testDsaKey(3), AliceInstance, BobInstance);
+    QcaOtr::AkeSession bob(testDsaKey(6), BobInstance, AliceInstance);
 
     bool             ok     = false;
     const QByteArray commit = alice.start(&ok);
@@ -195,8 +188,8 @@ void AkeSessionTest::ignoresOtherInstances()
     constexpr quint32 BobInstance     = 0x22222222;
     constexpr quint32 CharlieInstance = 0x33333333;
 
-    QcaOtr::AkeSession alice(toyKey(3), AliceInstance, BobInstance);
-    QcaOtr::AkeSession charlie(toyKey(6), CharlieInstance, AliceInstance);
+    QcaOtr::AkeSession alice(testDsaKey(3), AliceInstance, BobInstance);
+    QcaOtr::AkeSession charlie(testDsaKey(6), CharlieInstance, AliceInstance);
 
     bool             ok            = false;
     const QByteArray foreignCommit = charlie.start(&ok);

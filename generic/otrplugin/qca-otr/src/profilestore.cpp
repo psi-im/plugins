@@ -86,19 +86,20 @@ namespace {
 
     DsaPrivateKey generateIdentity(QString *error)
     {
-        if (!QCA::isSupported("pkey") || !QCA::PKey::supportedTypes().contains(QCA::PKey::DSA)) {
-            setError(error, QStringLiteral("QCA provider does not support DSA key generation"));
+        const auto provider = dsaProvider();
+        if (provider.isEmpty()) {
+            setError(error, QStringLiteral("QCA provider with raw DSA support is required"));
             return { };
         }
 
         QCA::KeyGenerator  generator;
-        const QCA::DLGroup domain = generator.createDLGroup(QCA::DSA_1024);
+        const QCA::DLGroup domain = generator.createDLGroup(QCA::DSA_1024, provider);
         if (domain.isNull()) {
             setError(error, QStringLiteral("Cannot generate DSA domain parameters"));
             return { };
         }
 
-        const QCA::PrivateKey generated = generator.createDSA(domain);
+        const QCA::PrivateKey generated = generator.createDSA(domain, provider);
         if (generated.isNull() || !generated.isDSA()) {
             setError(error, QStringLiteral("Cannot generate DSA private key"));
             return { };
@@ -288,6 +289,11 @@ bool ProfileStore::ensureIdentity(const QByteArray &account, QString *error)
 {
     if (account.isEmpty()) {
         setError(error, QStringLiteral("OTR account id must not be empty"));
+        return false;
+    }
+
+    if (dsaProvider().isEmpty()) {
+        setError(error, QStringLiteral("QCA provider with raw DSA support is required"));
         return false;
     }
 

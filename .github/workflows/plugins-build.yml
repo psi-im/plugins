@@ -10,9 +10,6 @@ on:
 permissions:
   contents: read
 
-env:
-  QCA_VERSION: 3.0.11
-
 jobs:
   build:
     name: Qt ${{ matrix.qt }} / Linux
@@ -25,6 +22,17 @@ jobs:
     steps:
       - name: Checkout plugins
         uses: actions/checkout@v4
+
+      - name: Resolve locked QCA release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+          qca = json.load(open("dependencies.lock.json"))["qca"]
+          print("QCA_TAG=" + qca["tag"])
+          print("QCA_COMMIT=" + qca["commit"])
+          PY
 
       - name: Checkout Psi plugin API
         shell: bash
@@ -71,9 +79,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG^{}" | cut -f1)"
+          if [[ -z "$object" ]]; then
+            object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG" | cut -f1)"
+          fi
+          test "$object" = "$QCA_COMMIT"
           mkdir qca-packages
           curl -fL \
-            "https://github.com/psi-im/qca/releases/download/v${QCA_VERSION}/qca3-deb-ubuntu-24.04.zip" \
+            "https://github.com/psi-im/qca/releases/download/${QCA_TAG}/qca3-deb-ubuntu-24.04.zip" \
             -o qca3.zip
           unzip -q qca3.zip -d qca-packages
           sudo apt-get install -y ./qca-packages/*.deb
@@ -83,7 +96,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v${QCA_VERSION}" https://github.com/psi-im/qca.git qca
+          git clone --depth 1 --branch "${QCA_TAG}" https://github.com/psi-im/qca.git qca
+          test "$(git -C qca rev-parse HEAD)" = "$QCA_COMMIT"
           cmake -S qca -B qca-build -G Ninja \
             -DBUILD_WITH_QT6=OFF \
             -DBUILD_TESTS=OFF \

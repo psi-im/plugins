@@ -32,7 +32,7 @@ void ProfileStoreTest::initTestCase()
         const auto native = QStringLiteral("qca-wincrypto");
         QVERIFY(QCA::findProvider(native));
         QVERIFY(!QCA::findProvider(QStringLiteral("qca-ossl")));
-        QVERIFY(QCA::isSupported(QStringList { QStringLiteral("random"), QStringLiteral("dsa"),
+        QVERIFY(QCA::isSupported(QStringList { QStringLiteral("random"), QStringLiteral("dsa"), QStringLiteral("dsa-raw"),
                                                QStringLiteral("sha1"), QStringLiteral("sha256"),
                                                QStringLiteral("hmac(sha1)"), QStringLiteral("hmac(sha256)"),
                                                QStringLiteral("aes128-ctr") }, native));

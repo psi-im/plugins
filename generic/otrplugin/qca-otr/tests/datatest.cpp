@@ -5,6 +5,8 @@
 
 #include "qca-otr/data.h"
 
+#include "dsafixture.h"
+
 #include <QTest>
 #include <QtCrypto>
 
@@ -13,15 +15,6 @@ namespace {
 constexpr quint32 AliceInstance = 0x11111111;
 constexpr quint32 BobInstance   = 0x22222222;
 
-QcaOtr::DsaPrivateKey toyKey(int x)
-{
-    QcaOtr::DsaPrivateKey key;
-    key.domain.p = QCA::BigInteger(23);
-    key.domain.q = QCA::BigInteger(11);
-    key.domain.g = QCA::BigInteger(2);
-    key.x        = QCA::BigInteger(x);
-    return key;
-}
 
 bool completeAke(QcaOtr::AkeSession *alice, QcaOtr::AkeSession *bob)
 {
@@ -129,8 +122,8 @@ void DataTest::wireRoundTrip()
 
 void DataTest::exchangesMessagesAndRotatesKeys()
 {
-    QcaOtr::AkeSession aliceAke(toyKey(3), AliceInstance, BobInstance);
-    QcaOtr::AkeSession bobAke(toyKey(6), BobInstance, AliceInstance);
+    QcaOtr::AkeSession aliceAke(testDsaKey(3), AliceInstance, BobInstance);
+    QcaOtr::AkeSession bobAke(testDsaKey(6), BobInstance, AliceInstance);
     QVERIFY(completeAke(&aliceAke, &bobAke));
 
     QcaOtr::DataSession alice(aliceAke.established(), AliceInstance, BobInstance);
@@ -190,8 +183,8 @@ void DataTest::exchangesMessagesAndRotatesKeys()
 
 void DataTest::exchangesTlvs()
 {
-    QcaOtr::AkeSession aliceAke(toyKey(3), AliceInstance, BobInstance);
-    QcaOtr::AkeSession bobAke(toyKey(6), BobInstance, AliceInstance);
+    QcaOtr::AkeSession aliceAke(testDsaKey(3), AliceInstance, BobInstance);
+    QcaOtr::AkeSession bobAke(testDsaKey(6), BobInstance, AliceInstance);
     QVERIFY(completeAke(&aliceAke, &bobAke));
 
     QcaOtr::DataSession alice(aliceAke.established(), AliceInstance, BobInstance);
@@ -219,8 +212,8 @@ void DataTest::exchangesTlvs()
 
 void DataTest::rejectsReplayAndTampering()
 {
-    QcaOtr::AkeSession aliceAke(toyKey(3), AliceInstance, BobInstance);
-    QcaOtr::AkeSession bobAke(toyKey(6), BobInstance, AliceInstance);
+    QcaOtr::AkeSession aliceAke(testDsaKey(3), AliceInstance, BobInstance);
+    QcaOtr::AkeSession bobAke(testDsaKey(6), BobInstance, AliceInstance);
     QVERIFY(completeAke(&aliceAke, &bobAke));
 
     QcaOtr::DataSession alice(aliceAke.established(), AliceInstance, BobInstance);

@@ -6,6 +6,8 @@
 #include "qca-otr/session.h"
 #include "qca-otr/transport.h"
 
+#include "dsafixture.h"
+
 #include <QTest>
 #include <QtCrypto>
 
@@ -16,15 +18,6 @@ constexpr quint32 BobInstance        = 0x22222222;
 constexpr quint32 BobSecondInstance  = 0x33333333;
 constexpr quint32 OtherLocalInstance = 0x44444444;
 
-QcaOtr::DsaPrivateKey toyKey(int x)
-{
-    QcaOtr::DsaPrivateKey key;
-    key.domain.p = QCA::BigInteger(23);
-    key.domain.q = QCA::BigInteger(11);
-    key.domain.g = QCA::BigInteger(2);
-    key.x        = QCA::BigInteger(x);
-    return key;
-}
 
 QVector<QByteArray> deliver(QcaOtr::OtrSession *target, const QVector<QByteArray> &messages, int maxMessageSize,
                             QcaOtr::SessionResult *lastResult = nullptr)
@@ -74,6 +67,7 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void fragmentedHandshakeAndData();
+    void realIdentityHandshakeAndData();
     void broadcastCommitAuthenticatesMultipleInstances();
     void queryNegotiationStartsAke();
     void whitespacePolicyNegotiation();
@@ -90,11 +84,34 @@ void SessionTest::initTestCase() { initializer_ = new QCA::Initializer; }
 
 void SessionTest::cleanupTestCase() { delete initializer_; }
 
+void SessionTest::realIdentityHandshakeAndData()
+{
+    QCA::KeyGenerator generator;
+    const auto group = generator.createDLGroup(QCA::DSA_1024);
+    QVERIFY(!group.isNull());
+    const auto aliceKey = generator.createDSA(group);
+    const auto bobKey = generator.createDSA(group);
+    QVERIFY(!aliceKey.isNull());
+    QVERIFY(!bobKey.isNull());
+    const QcaOtr::DsaDomain domain { group.p(), group.q(), group.g() };
+    QcaOtr::OtrSession alice({ domain, aliceKey.toDSA().x() }, AliceInstance);
+    QcaOtr::OtrSession bob({ domain, bobKey.toDSA().x() }, BobInstance);
+    QVERIFY(completeHandshake(&alice, BobInstance, &bob, 0));
+    QVERIFY(alice.isEncrypted(BobInstance));
+    QVERIFY(bob.isEncrypted(AliceInstance));
+    QVector<QByteArray> encrypted;
+    QVERIFY(alice.sendMessage(BobInstance, "native identity AKE", &encrypted));
+    QcaOtr::SessionResult result;
+    deliver(&bob, encrypted, 0, &result);
+    QCOMPARE(result.status, QcaOtr::SessionStatus::Message);
+    QCOMPARE(result.plaintext, QByteArray("native identity AKE"));
+}
+
 void SessionTest::fragmentedHandshakeAndData()
 {
     constexpr int      Mms = 80;
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
 
     QVERIFY(completeHandshake(&alice, BobInstance, &bob, Mms));
     QVERIFY(alice.isEncrypted(BobInstance));
@@ -129,9 +146,9 @@ void SessionTest::fragmentedHandshakeAndData()
 
 void SessionTest::broadcastCommitAuthenticatesMultipleInstances()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bobOne(toyKey(6), BobInstance);
-    QcaOtr::OtrSession bobTwo(toyKey(7), BobSecondInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bobOne(testDsaKey(6), BobInstance);
+    QcaOtr::OtrSession bobTwo(testDsaKey(7), BobSecondInstance);
 
     bool                      ok     = false;
     const QVector<QByteArray> commit = alice.start(0, 0, &ok);
@@ -183,8 +200,8 @@ void SessionTest::broadcastCommitAuthenticatesMultipleInstances()
 
 void SessionTest::queryNegotiationStartsAke()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     alice.setPolicy(QcaOtr::SessionPolicy::Manual);
     bob.setPolicy(QcaOtr::SessionPolicy::Manual);
 
@@ -213,8 +230,8 @@ void SessionTest::queryNegotiationStartsAke()
 
 void SessionTest::whitespacePolicyNegotiation()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession manualBob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession manualBob(testDsaKey(6), BobInstance);
     alice.setPolicy(QcaOtr::SessionPolicy::Opportunistic);
     manualBob.setPolicy(QcaOtr::SessionPolicy::Manual);
 
@@ -235,7 +252,7 @@ void SessionTest::whitespacePolicyNegotiation()
     const QcaOtr::OutgoingResult afterRejection = alice.prepareOutgoing("again");
     QCOMPARE(afterRejection.messages, QVector<QByteArray>({ QByteArray("again") }));
 
-    QcaOtr::OtrSession opportunisticBob(toyKey(7), BobSecondInstance);
+    QcaOtr::OtrSession opportunisticBob(testDsaKey(7), BobSecondInstance);
     opportunisticBob.setPolicy(QcaOtr::SessionPolicy::Opportunistic);
     received = opportunisticBob.processIncoming(tagged.messages.front());
     QCOMPARE(received.status, QcaOtr::SessionStatus::Plaintext);
@@ -245,8 +262,8 @@ void SessionTest::whitespacePolicyNegotiation()
 
 void SessionTest::alwaysPolicyQueuesUntilEncrypted()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     alice.setPolicy(QcaOtr::SessionPolicy::Always);
     bob.setPolicy(QcaOtr::SessionPolicy::Manual);
 
@@ -277,8 +294,8 @@ void SessionTest::alwaysPolicyQueuesUntilEncrypted()
 
 void SessionTest::routesTlvsThroughChildSession()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, BobInstance, &bob, 0));
 
     QVector<QcaOtr::Tlv> tlvs;
@@ -299,8 +316,8 @@ void SessionTest::routesTlvsThroughChildSession()
 
 void SessionTest::rejectsOtherLocalInstance()
 {
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
-    QcaOtr::OtrSession wrongRecipient(toyKey(7), OtherLocalInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
+    QcaOtr::OtrSession wrongRecipient(testDsaKey(7), OtherLocalInstance);
 
     bool                      ok     = false;
     const QVector<QByteArray> commit = bob.start(AliceInstance, 0, &ok);
@@ -314,8 +331,8 @@ void SessionTest::rejectsOtherLocalInstance()
 
 void SessionTest::rejectsFragmentRouteMismatch()
 {
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
 
     bool                      ok     = false;
     const QVector<QByteArray> commit = bob.start(AliceInstance, 0, &ok);
