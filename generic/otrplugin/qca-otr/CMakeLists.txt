@@ -17,7 +17,7 @@ endif()
 
 find_package(Qt${QT_DEFAULT_MAJOR_VERSION} REQUIRED COMPONENTS Core)
 set(QCA_PACKAGE_NAME "Qca3-qt${QT_DEFAULT_MAJOR_VERSION}")
-find_package(${QCA_PACKAGE_NAME} CONFIG REQUIRED)
+find_package(${QCA_PACKAGE_NAME} 3.3.0 CONFIG REQUIRED)
 
 add_library(qca-otr STATIC
     src/ake.cpp
