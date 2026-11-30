@@ -47,8 +47,15 @@ jobs:
             exit 1
           fi
           jq -e '.schema_version == 1 and .qt.modern == "6.12.0"
-                 and .qca.tag == "v3.0.12"
-                 and .qca.commit == "96c88f9ee127d206691ff688e68676c022f505f8"' dependencies.lock.json >/dev/null
+                 and .qca.repository == "psi-im/qca"
+                 and (.qca.tag | test("^v3\\.[0-9]+\\.[0-9]+$"))
+                 and (.qca.commit | test("^[0-9a-f]{40}$"))' dependencies.lock.json >/dev/null
+          qca_tag=$(jq -r '.qca.tag' dependencies.lock.json)
+          qca_sha=$(jq -r '.qca.commit' dependencies.lock.json)
+          object=$(gh api "repos/psi-im/qca/git/ref/tags/$qca_tag" --jq .object.sha)
+          if [[ "$object" != "$qca_sha" ]]; then
+            test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq .object.sha)" = "$qca_sha"
+          fi
           echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
 
       - name: Package tagged sources with the existing Qt 6.12 matrix
@@ -152,7 +159,7 @@ jobs:
           cat > release-notes.md <<'NOTES'
           Official Psi plugins built with Qt 6.12.0 for Windows x64 and
           macOS arm64/x86_64. All binaries were compiled against the locked
-          Psi plugin API revision and QCA v3.0.12, and each archive includes
+          Psi plugin API revision and QCA release, and each archive includes
           PLUGINS-MANIFEST.json with SHA-256 hashes and source provenance.
 
           This release contains standalone plugin binaries, not the complete Psi

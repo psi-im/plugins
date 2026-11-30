@@ -57,6 +57,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG^{}" | cut -f1)"
+          if [[ -z "$object" ]]; then
+            object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG" | cut -f1)"
+          fi
+          test "$object" = "$QCA_COMMIT"
           mkdir qca-packages
           curl -fL "https://github.com/psi-im/qca/releases/download/$QCA_TAG/qca3-deb-ubuntu-24.04.zip" -o qca3.zip
           unzip -q qca3.zip -d qca-packages
@@ -124,15 +129,11 @@ jobs:
             mingw-w64-x86_64-pkgconf
 
       - name: Resolve locked QCA release
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_ENV"
-          import json
-          qca = json.load(open("dependencies.lock.json"))["qca"]
-          print("QCA_TAG=" + qca["tag"])
-          print("QCA_COMMIT=" + qca["commit"])
-          PY
+          $lock = (Get-Content dependencies.lock.json -Raw | ConvertFrom-Json).qca
+          "QCA_TAG=$($lock.tag)" >> $env:GITHUB_ENV
+          "QCA_COMMIT=$($lock.commit)" >> $env:GITHUB_ENV
 
       - name: Build QCA3 Qt5 SDK
         shell: msys2 {0}

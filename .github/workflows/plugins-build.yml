@@ -79,6 +79,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG^{}" | cut -f1)"
+          if [[ -z "$object" ]]; then
+            object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG" | cut -f1)"
+          fi
+          test "$object" = "$QCA_COMMIT"
           mkdir qca-packages
           curl -fL \
             "https://github.com/psi-im/qca/releases/download/${QCA_TAG}/qca3-deb-ubuntu-24.04.zip" \
