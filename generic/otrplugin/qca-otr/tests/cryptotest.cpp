@@ -15,6 +15,7 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void rawDsa();
+    void fullWidthDsa();
     void sha256();
     void hmacSha256();
     void aes128Ctr();
@@ -61,6 +62,53 @@ void CryptoTest::rawDsa()
     QcaOtr::DsaSignature damaged = signature;
     damaged.r                    = privateKey.domain.q;
     QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, QByteArray::fromHex("09"), damaged));
+}
+
+void CryptoTest::fullWidthDsa()
+{
+    QCA::KeyGenerator generator;
+    const auto group = generator.createDLGroup(QCA::DSA_1024);
+    QVERIFY(!group.isNull());
+    auto fromHex = [](const char *hex) {
+        QByteArray bytes(1, '\0');
+        bytes += QByteArray::fromHex(hex);
+        return QCA::BigInteger(QCA::SecureArray(bytes));
+    };
+    QcaOtr::DsaPrivateKey privateKey;
+    privateKey.domain = { group.p(), group.q(), group.g() };
+    privateKey.x = fromHex("0123456789abcdef");
+    const auto publicKey = QcaOtr::dsaPublicKey(privateKey);
+    const QByteArray digest(32, static_cast<char>(0xf0));
+    // Independent fixture uses the entire 256-bit HMAC modulo q, not its
+    // leftmost 160 bits. Both old and new QCA must verify this signature.
+    const QcaOtr::DsaSignature known {
+        fromHex("5efc0cc619eb450149884dab211beba0208f66478"),
+        fromHex("29291f222c42d415ef893cc42b69a56259a21e31")
+    };
+    QVERIFY(QcaOtr::dsaVerifyDigest(publicKey, digest, known));
+    QcaOtr::DsaSignature signature;
+    QVERIFY(QcaOtr::dsaSignDigest(privateKey, digest, &signature));
+    QVERIFY(QcaOtr::dsaVerifyDigest(publicKey, digest, signature));
+    QByteArray changed = digest;
+    changed[31] = char(0xf1);
+    QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, changed, signature));
+    for (const auto *provider : QCA::providers()) {
+        if (!provider->features().contains(QStringLiteral("dsa-raw")))
+            continue;
+        const QCA::SignatureAlgorithm raw { QCA::SignatureScheme::DSA, QCA::SignatureDigest::None };
+        QCA::DSAPublicKey verifier(group, publicKey.y, provider->name());
+        QVERIFY(!verifier.isNull());
+        const QCA::SecureArray representative(QByteArray::fromHex("7449c2687ea509455d0fcdd25db1c05f9d771787"));
+        QByteArray encoded;
+        for (const auto &part : {signature.r, signature.s}) {
+            auto bytes = part.toArray().toByteArray();
+            while (!bytes.isEmpty() && bytes.front() == '\0')
+                bytes.remove(0, 1);
+            QVERIFY(bytes.size() <= 20);
+            encoded += bytes.rightJustified(20, '\0');
+        }
+        QVERIFY(verifier.verifyMessage(representative, encoded, raw, QCA::IEEE_1363));
+    }
 }
 
 void CryptoTest::sha256()

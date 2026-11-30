@@ -74,6 +74,7 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void fragmentedHandshakeAndData();
+    void realIdentityHandshakeAndData();
     void broadcastCommitAuthenticatesMultipleInstances();
     void queryNegotiationStartsAke();
     void whitespacePolicyNegotiation();
@@ -89,6 +90,29 @@ private:
 void SessionTest::initTestCase() { initializer_ = new QCA::Initializer; }
 
 void SessionTest::cleanupTestCase() { delete initializer_; }
+
+void SessionTest::realIdentityHandshakeAndData()
+{
+    QCA::KeyGenerator generator;
+    const auto group = generator.createDLGroup(QCA::DSA_1024);
+    QVERIFY(!group.isNull());
+    const auto aliceKey = generator.createDSA(group);
+    const auto bobKey = generator.createDSA(group);
+    QVERIFY(!aliceKey.isNull());
+    QVERIFY(!bobKey.isNull());
+    const QcaOtr::DsaDomain domain { group.p(), group.q(), group.g() };
+    QcaOtr::OtrSession alice({ domain, aliceKey.toDSA().x() }, AliceInstance);
+    QcaOtr::OtrSession bob({ domain, bobKey.toDSA().x() }, BobInstance);
+    QVERIFY(completeHandshake(&alice, BobInstance, &bob, 0));
+    QVERIFY(alice.isEncrypted(BobInstance));
+    QVERIFY(bob.isEncrypted(AliceInstance));
+    QVector<QByteArray> encrypted;
+    QVERIFY(alice.sendMessage(BobInstance, "native identity AKE", &encrypted));
+    QcaOtr::SessionResult result;
+    deliver(&bob, encrypted, 0, &result);
+    QCOMPARE(result.status, QcaOtr::SessionStatus::Message);
+    QCOMPARE(result.plaintext, QByteArray("native identity AKE"));
+}
 
 void SessionTest::fragmentedHandshakeAndData()
 {

@@ -47,6 +47,44 @@ namespace {
         return domain.p > two() && domain.q > one() && domain.g > one() && domain.g < domain.p;
     }
 
+    constexpr int DsaScalarBytes = 20;
+    constexpr QCA::SignatureAlgorithm RawDsa { QCA::SignatureScheme::DSA, QCA::SignatureDigest::None };
+
+    QString rawDsaProvider(const DsaDomain &domain)
+    {
+        // The raw QCA contract currently covers 160-bit subgroup orders.
+        // Retain the compatibility path for older providers and domains
+        // outside that contract (including the small unit-test fixtures).
+        const auto q = domain.q.toArray();
+        if (q.size() != DsaScalarBytes + 1 || q[0] != 0 || !(static_cast<unsigned char>(q[1]) & 0x80))
+            return {};
+        for (const auto *provider : QCA::providers()) {
+            const auto features = provider->features();
+            if (features.contains(QStringLiteral("dsa-raw")) && features.contains(QStringLiteral("dsa"))
+                && features.contains(QStringLiteral("pkey")))
+                return provider->name();
+        }
+        return {};
+    }
+
+    bool fixedScalar(const QCA::BigInteger &value, QCA::SecureArray *output)
+    {
+        if (value < zero())
+            return false;
+        const auto bytes = value.toArray();
+        int offset = 0;
+        while (offset < bytes.size() && bytes[offset] == 0)
+            ++offset;
+        const int length = bytes.size() - offset;
+        if (length > DsaScalarBytes)
+            return false;
+        QCA::SecureArray result(DsaScalarBytes, 0);
+        for (int i = 0; i < length; ++i)
+            result[DsaScalarBytes - length + i] = bytes[offset + i];
+        *output = result;
+        return true;
+    }
+
     QCA::BigInteger randomScalar(const QCA::BigInteger &q)
     {
         QByteArray limit = q.toArray().toByteArray();
@@ -91,7 +129,32 @@ bool dsaSignDigest(const DsaPrivateKey &privateKey, const QByteArray &digest, Ds
     }
 
     const QCA::BigInteger m = positiveMod(unsignedInteger(digest), privateKey.domain.q);
+    const auto provider = rawDsaProvider(privateKey.domain);
+    if (!provider.isEmpty()) {
+        // OTR reduces the entire HMAC to an integer modulo q; passing
+        // the unreduced HMAC to a normal DSA digest API would truncate it.
+        QCA::SecureArray representative;
+        if (!fixedScalar(m, &representative))
+            return false;
+        const auto publicKey = dsaPublicKey(privateKey);
+        QCA::DSAPrivateKey key(QCA::DLGroup(privateKey.domain.p, privateKey.domain.q, privateKey.domain.g),
+                              publicKey.y, privateKey.x, provider);
+        if (key.isNull())
+            return false;
+        const auto encoded = key.signMessage(representative, RawDsa, QCA::IEEE_1363);
+        if (encoded.size() != 2 * DsaScalarBytes)
+            return false;
+        const auto r = unsignedInteger(encoded.left(DsaScalarBytes));
+        const auto s = unsignedInteger(encoded.mid(DsaScalarBytes));
+        if (r <= zero() || r >= privateKey.domain.q || s <= zero() || s >= privateKey.domain.q)
+            return false;
+        signature->r = r;
+        signature->s = s;
+        return true;
+    }
 
+    // Legacy QCA providers without raw DSA still need the original
+    // implementation. Never fall back after a native operation fails.
     // r == 0 or s == 0 is valid reason to choose a fresh DSA nonce. Both are
     // vanishingly unlikely for real OTR parameters, but keep a finite guard.
     for (int attempt = 0; attempt < 128; ++attempt) {
@@ -135,11 +198,22 @@ bool dsaVerifyDigest(const DsaPublicKey &publicKey, const QByteArray &digest, co
         return false;
     }
 
+    QCA::BigInteger m = positiveMod(unsignedInteger(digest), publicKey.domain.q);
+    const auto provider = rawDsaProvider(publicKey.domain);
+    if (!provider.isEmpty()) {
+        QCA::SecureArray representative, r, s;
+        if (!fixedScalar(m, &representative) || !fixedScalar(signature.r, &r) || !fixedScalar(signature.s, &s))
+            return false;
+        QCA::DSAPublicKey key(QCA::DLGroup(publicKey.domain.p, publicKey.domain.q, publicKey.domain.g),
+                             publicKey.y, provider);
+        if (key.isNull())
+            return false;
+        return key.verifyMessage(representative, r.toByteArray() + s.toByteArray(), RawDsa, QCA::IEEE_1363);
+    }
+
     QCA::BigInteger w;
     if (!QCA::BigIntegerMath::modInverse(signature.s, publicKey.domain.q, &w))
         return false;
-
-    QCA::BigInteger m = positiveMod(unsignedInteger(digest), publicKey.domain.q);
 
     QCA::BigInteger u1(m);
     u1 *= w;
