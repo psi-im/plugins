@@ -154,3 +154,70 @@ jobs:
             "-DQca3-qt5_DIR=$PWD/qca-sdk/lib/cmake/Qca3-qt5"
           cmake --build qca-otr-build --parallel 2
           ctest --test-dir qca-otr-build --output-on-failure
+
+  windows-native:
+    name: Qt 6 / Windows native CNG only
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Resolve Qt version
+        id: qt
+        shell: pwsh
+        run: |
+          $lock = Get-Content dependencies.lock.json -Raw | ConvertFrom-Json
+          "version=$($lock.qt.modern)" >> $env:GITHUB_OUTPUT
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ steps.qt.outputs.version }}
+          arch: win64_msvc2022_64
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6b79656dc6b74b
+          cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Test-only source pin until a release contains native DSA.
+      - uses: actions/checkout@v5
+        with:
+          repository: psi-im/qca
+          ref: 383776d3c3aa536b5397e2cb2265341e335b798c
+          path: qca
+          fetch-depth: 0
+
+      - name: Build native-only QCA SDK
+        shell: pwsh
+        run: |
+          cmake -S qca -B qca-native-build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$pwd/qca-native-sdk" `
+            -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=ON `
+            -DBUILD_PLUGINS=wincrypto -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF `
+            -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build qca-native-build --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install qca-native-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and run OTR with native crypto
+        shell: pwsh
+        env:
+          QCA_OTR_REQUIRE_NATIVE_PROVIDER: "1"
+          QT_FORCE_STDERR_LOGGING: "1"
+        run: |
+          $provider = Get-ChildItem qca-native-sdk -Recurse -Filter '*qca-wincrypto*.dll' | Select-Object -First 1
+          if (-not $provider) { throw 'Native crypto provider not installed' }
+          if (Get-ChildItem qca-native-sdk -Recurse -Filter '*qca-ossl*.dll') {
+            throw 'Unexpected OpenSSL provider in native SDK'
+          }
+          $env:QCA_PLUGIN_PATH = $provider.Directory.Parent.FullName
+          $env:PATH = "$pwd/qca-native-sdk/bin;$env:PATH"
+          cmake -S generic/otrplugin/qca-otr -B qca-otr-native-build -G Ninja `
+            -DQT_DEFAULT_MAJOR_VERSION=6 -DQCA_OTR_BUILD_TESTS=ON `
+            -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_PREFIX_PATH=$pwd/qca-native-sdk"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build qca-otr-native-build --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir qca-otr-native-build --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
