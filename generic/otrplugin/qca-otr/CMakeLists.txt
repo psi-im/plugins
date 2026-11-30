@@ -43,6 +43,10 @@ set_target_properties(qca-otr PROPERTIES
 )
 
 target_compile_features(qca-otr PUBLIC cxx_std_20)
+if(WIN32)
+    # Qt/QCA headers may include windows.h before standard C++ headers.
+    target_compile_definitions(qca-otr PUBLIC NOMINMAX)
+endif()
 target_include_directories(qca-otr
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

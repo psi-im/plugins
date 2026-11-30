@@ -28,6 +28,23 @@ void ProfileStoreTest::initTestCase()
     initializer_ = new QCA::Initializer;
     QVERIFY(QCA::isSupported("sha1"));
     QVERIFY(QCA::isSupported("pkey"));
+    if (qEnvironmentVariableIntValue("QCA_OTR_REQUIRE_NATIVE_PROVIDER") != 0) {
+        const auto native = QStringLiteral("qca-wincrypto");
+        QVERIFY(QCA::findProvider(native));
+        QVERIFY(!QCA::findProvider(QStringLiteral("qca-ossl")));
+        QVERIFY(QCA::isSupported(QStringList { QStringLiteral("random"), QStringLiteral("dsa"),
+                                               QStringLiteral("sha1"), QStringLiteral("sha256"),
+                                               QStringLiteral("hmac(sha1)"), QStringLiteral("hmac(sha256)"),
+                                               QStringLiteral("aes128-ctr") }, native));
+        QVERIFY(QCA::PKey::supportedTypes(native).contains(QCA::PKey::DSA));
+        QVERIFY(QCA::DLGroup::supportedGroupSets(native).contains(QCA::DSA_1024));
+        QCA::KeyGenerator generator;
+        const auto group = generator.createDLGroup(QCA::DSA_1024);
+        QVERIFY(!group.isNull());
+        const auto key = generator.createDSA(group);
+        QVERIFY(!key.isNull());
+        QCOMPARE(key.provider()->name(), native);
+    }
 }
 
 void ProfileStoreTest::cleanupTestCase() { delete initializer_; }
