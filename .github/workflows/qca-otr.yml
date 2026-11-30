@@ -146,6 +146,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$PWD/qca-sdk/bin:$PATH"
+          export QT_FORCE_STDERR_LOGGING=1
+          export QT_DEBUG_PLUGINS=1
           cmake -S generic/otrplugin/qca-otr -B qca-otr-build -G Ninja \
             -DQT_DEFAULT_MAJOR_VERSION=5 \
             -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF \
@@ -171,7 +173,7 @@ jobs:
         with:
           version: ${{ steps.qt.outputs.version }}
           arch: win64_msvc2022_64
-          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6b79656dc6b74b
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b
           cache: true
       - uses: ilammy/msvc-dev-cmd@v1
         with:
