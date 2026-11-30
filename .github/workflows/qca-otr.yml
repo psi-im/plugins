@@ -123,23 +123,37 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-qt5-base
             mingw-w64-x86_64-openssl
-            curl
-            unzip
+            git
+            mingw-w64-x86_64-pkgconf
 
-      - name: Download released QCA3 Qt5 SDK
+      # Build against the runner's actual OpenSSL and MinGW runtime instead
+      # of loading a released provider linked to a different DLL version.
+      - name: Checkout QCA for Qt5
+        uses: actions/checkout@v5
+        with:
+          repository: psi-im/qca
+          ref: 383776d3c3aa536b5397e2cb2265341e335b798c
+          path: qca
+          fetch-depth: 0
+
+      - name: Build QCA3 Qt5 SDK
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          curl -fL \
-            "https://github.com/psi-im/qca/releases/download/v${QCA_VERSION}/qca3-qt5-windows-x64.zip" \
-            -o qca3-qt5.zip
-          mkdir qca-sdk
-          unzip -q qca3-qt5.zip -d qca-sdk
-          test -f qca-sdk/lib/cmake/Qca3-qt5/Qca3-qt5Config.cmake
-          test -n "$(find qca-sdk/bin -type f -iname '*qca3-qt5*.dll' -print -quit)"
-          plugin_root="$PWD/qca-sdk/lib/qca3-qt5"
-          test -d "$plugin_root/crypto"
-          echo "QCA_PLUGIN_PATH=$(cygpath -w "$plugin_root")" >> "$GITHUB_ENV"
+          cmake -S qca -B qca-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/qca-sdk" \
+            -DCMAKE_C_FLAGS='-D_WIN32_WINNT=0x0601 -DWINVER=0x0601' \
+            -DCMAKE_CXX_FLAGS='-D_WIN32_WINNT=0x0601 -DWINVER=0x0601' \
+            -DBUILD_WITH_QT6=OFF -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DBUILD_PLUGINS=ossl \
+            -DLOAD_SHARED_PLUGINS=ON -DQCA_SUFFIX=qt5 -DUSE_RELATIVE_PATHS=ON
+          cmake --build qca-build --parallel 2
+          cmake --install qca-build
+          plugin="$(find qca-sdk -type f -iname '*qca-ossl*.dll' -print -quit)"
+          test -n "$plugin"
+          objdump -p "$plugin" | grep 'DLL Name:'
+          echo "QCA_PLUGIN_PATH=$(cygpath -w "$(dirname "$(dirname "$plugin")")")" >> "$GITHUB_ENV"
 
       - name: Build and run qca-otr native tests
         shell: msys2 {0}
@@ -150,6 +164,7 @@ jobs:
           export QT_DEBUG_PLUGINS=1
           cmake -S generic/otrplugin/qca-otr -B qca-otr-build -G Ninja \
             -DQT_DEFAULT_MAJOR_VERSION=5 \
+            -DCMAKE_CXX_FLAGS='-D_WIN32_WINNT=0x0601 -DWINVER=0x0601' \
             -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             "-DCMAKE_PREFIX_PATH=$PWD/qca-sdk;/mingw64" \
