@@ -8,6 +8,8 @@
 #include "qca-otr/session.h"
 #include "qca-otr/transport.h"
 
+#include "dsafixture.h"
+
 #include <QTest>
 #include <QtCrypto>
 
@@ -17,15 +19,6 @@ constexpr quint32 AliceInstance     = 0x11111111;
 constexpr quint32 BobInstance       = 0x22222222;
 constexpr quint32 BobSecondInstance = 0x33333333;
 
-QcaOtr::DsaPrivateKey toyKey(int x)
-{
-    QcaOtr::DsaPrivateKey key;
-    key.domain.p = QCA::BigInteger(23);
-    key.domain.q = QCA::BigInteger(11);
-    key.domain.g = QCA::BigInteger(2);
-    key.x        = QCA::BigInteger(x);
-    return key;
-}
 
 QVector<QByteArray> deliver(QcaOtr::OtrSession *target, const QVector<QByteArray> &messages,
                             QcaOtr::SessionResult *last = nullptr)
@@ -128,14 +121,14 @@ void ControlTest::errorMessagesUseFirstOtrMarker()
 
 void ControlTest::remoteErrorRestartsOnlyAutomaticPolicies()
 {
-    QcaOtr::OtrSession manual(toyKey(3), AliceInstance);
+    QcaOtr::OtrSession manual(testDsaKey(3), AliceInstance);
     manual.setPolicy(QcaOtr::SessionPolicy::Manual);
     QcaOtr::SessionResult result = manual.processIncoming("?OTR Error:remote failure");
     QCOMPARE(result.status, QcaOtr::SessionStatus::RemoteError);
     QCOMPARE(result.errorText, QByteArray("remote failure"));
     QVERIFY(result.outgoingMessages.isEmpty());
 
-    QcaOtr::OtrSession automatic(toyKey(6), BobInstance);
+    QcaOtr::OtrSession automatic(testDsaKey(6), BobInstance);
     automatic.setPolicy(QcaOtr::SessionPolicy::Opportunistic);
     automatic.startNegotiation("bob@example.test");
     result = automatic.processIncoming("text ?OTR Error: remote failure");
@@ -147,8 +140,8 @@ void ControlTest::remoteErrorRestartsOnlyAutomaticPolicies()
 
 void ControlTest::disconnectUsesFinishedStateAndCanRestart()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, BobInstance, &bob));
     QCOMPARE(alice.peerState(BobInstance), QcaOtr::PeerState::Encrypted);
     QCOMPARE(bob.peerState(AliceInstance), QcaOtr::PeerState::Encrypted);
@@ -185,9 +178,9 @@ void ControlTest::disconnectUsesFinishedStateAndCanRestart()
 
 void ControlTest::disconnectIsPerInstance()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bobOne(toyKey(6), BobInstance);
-    QcaOtr::OtrSession bobTwo(toyKey(7), BobSecondInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bobOne(testDsaKey(6), BobInstance);
+    QcaOtr::OtrSession bobTwo(testDsaKey(7), BobSecondInstance);
 
     QVERIFY(completeHandshake(&alice, BobInstance, &bobOne));
     QVERIFY(completeHandshake(&alice, BobSecondInstance, &bobTwo));
@@ -214,8 +207,8 @@ void ControlTest::disconnectIsPerInstance()
 
 void ControlTest::unreadableAndIgnoreUnreadableSemantics()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, BobInstance, &bob));
 
     QVector<QByteArray> encrypted;
@@ -229,8 +222,8 @@ void ControlTest::unreadableAndIgnoreUnreadableSemantics()
     received = bob.processIncoming(encrypted.front());
     QCOMPARE(received.status, QcaOtr::SessionStatus::Ignored);
 
-    QcaOtr::OtrSession aliceTwo(toyKey(7), AliceInstance);
-    QcaOtr::OtrSession bobTwo(toyKey(8), BobInstance);
+    QcaOtr::OtrSession aliceTwo(testDsaKey(7), AliceInstance);
+    QcaOtr::OtrSession bobTwo(testDsaKey(8), BobInstance);
     QVERIFY(completeHandshake(&aliceTwo, BobInstance, &bobTwo));
     QVERIFY(aliceTwo.sendMessage(BobInstance, "tamper me", &encrypted));
 

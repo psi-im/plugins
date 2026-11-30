@@ -7,6 +7,8 @@
 #include "qca-otr/session.h"
 #include "qca-otr/transport.h"
 
+#include "dsafixture.h"
+
 #include <QTest>
 #include <QtCrypto>
 
@@ -15,15 +17,6 @@ namespace {
 constexpr quint32 AliceInstance = 0x11111111;
 constexpr quint32 BobInstance   = 0x22222222;
 
-QcaOtr::DsaPrivateKey toyKey(int x)
-{
-    QcaOtr::DsaPrivateKey key;
-    key.domain.p = QCA::BigInteger(23);
-    key.domain.q = QCA::BigInteger(11);
-    key.domain.g = QCA::BigInteger(2);
-    key.x        = QCA::BigInteger(x);
-    return key;
-}
 
 QVector<QByteArray> deliver(QcaOtr::OtrSession *target, const QVector<QByteArray> &messages,
                             QcaOtr::SessionResult *last = nullptr)
@@ -81,8 +74,8 @@ void SymkeyTest::cleanupTestCase() { delete initializer_; }
 
 void SymkeyTest::exchangesSymmetricKeyBothDirections()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, BobInstance, &bob));
 
     const QByteArray    aliceUseData = QByteArray::fromHex("61006200ff");
@@ -127,7 +120,7 @@ void SymkeyTest::exchangesSymmetricKeyBothDirections()
 
 void SymkeyTest::rejectsInvalidStateAndOversizedUseData()
 {
-    QcaOtr::OtrSession  alice(toyKey(3), AliceInstance);
+    QcaOtr::OtrSession  alice(testDsaKey(3), AliceInstance);
     QCA::SecureArray    key;
     QVector<QByteArray> messages;
 
@@ -135,7 +128,7 @@ void SymkeyTest::rejectsInvalidStateAndOversizedUseData()
     QVERIFY(key.isEmpty());
     QVERIFY(messages.isEmpty());
 
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, BobInstance, &bob));
     QVERIFY(!alice.sendSymmetricKey(BobInstance, 1, QByteArray(65532, 'x'), &key, &messages));
     QVERIFY(key.isEmpty());

@@ -7,6 +7,7 @@
 
 #include <QTest>
 #include <QtCrypto>
+#include <QtCrypto/qcaprovider.h>
 
 class CryptoTest : public QObject {
     Q_OBJECT
@@ -24,50 +25,32 @@ private:
     QCA::Initializer *initializer_ = nullptr;
 };
 
-void CryptoTest::initTestCase() { initializer_ = new QCA::Initializer; }
+void CryptoTest::initTestCase()
+{
+    initializer_ = new QCA::Initializer;
+    QVERIFY2(!QcaOtr::dsaProvider().isEmpty(), "A QCA provider with raw DSA is required");
+}
 
 void CryptoTest::cleanupTestCase() { delete initializer_; }
 
 void CryptoTest::rawDsa()
 {
-    // Small mathematically valid DSA group. Production OTR keys use the
-    // protocol-defined 1024/160-bit DSA parameters; the tiny values here make
-    // the unit test easy to audit.
     QcaOtr::DsaPrivateKey privateKey;
-    privateKey.domain.p = QCA::BigInteger(23);
-    privateKey.domain.q = QCA::BigInteger(11);
-    privateKey.domain.g = QCA::BigInteger(2);
-    privateKey.x        = QCA::BigInteger(3);
-
-    const QcaOtr::DsaPublicKey publicKey = QcaOtr::dsaPublicKey(privateKey);
+    privateKey.domain = { QCA::BigInteger(23), QCA::BigInteger(11), QCA::BigInteger(2) };
+    privateKey.x = QCA::BigInteger(3);
+    const auto publicKey = QcaOtr::dsaPublicKey(privateKey);
     QCOMPARE(publicKey.y, QCA::BigInteger(8));
-
-    QcaOtr::DsaSignature signature;
-    QVERIFY(QcaOtr::dsaSignDigest(privateKey, QByteArray::fromHex("09"), &signature));
-    QVERIFY(QcaOtr::dsaVerifyDigest(publicKey, QByteArray::fromHex("09"), signature));
-    QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, QByteArray::fromHex("0a"), signature));
-
-    // OTR signs the 32-byte M_A/M_B HMAC value directly, without hashing it
-    // again. Interpret the complete digest as an unsigned big-endian integer;
-    // the DSA arithmetic itself reduces it modulo q. With nonce k=1 this
-    // vector has r=2, s=9 for the toy key above.
-    QcaOtr::DsaSignature rawDigestSignature;
-    rawDigestSignature.r = QCA::BigInteger(2);
-    rawDigestSignature.s = QCA::BigInteger(9);
-    QVERIFY(QcaOtr::dsaVerifyDigest(publicKey, QByteArray(32, static_cast<char>(0xf0)), rawDigestSignature));
-
-    // Do not perturb a valid toy signature by a small amount: with q=11 a
-    // different (r,s) pair can accidentally verify. Use an out-of-range value
-    // that DSA validation must reject deterministically.
-    QcaOtr::DsaSignature damaged = signature;
-    damaged.r                    = privateKey.domain.q;
-    QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, QByteArray::fromHex("09"), damaged));
+    QcaOtr::DsaSignature signature { QCA::BigInteger(2), QCA::BigInteger(9) };
+    // Serialization and public component calculation remain independent
+    // of the signature policy; undersized domains cannot authenticate.
+    QVERIFY(!QcaOtr::dsaSignDigest(privateKey, QByteArray(32, char(0xf0)), &signature));
+    QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, QByteArray(32, char(0xf0)), signature));
 }
 
 void CryptoTest::fullWidthDsa()
 {
     QCA::KeyGenerator generator;
-    const auto group = generator.createDLGroup(QCA::DSA_1024);
+    const auto group = generator.createDLGroup(QCA::DSA_1024, QcaOtr::dsaProvider());
     QVERIFY(!group.isNull());
     auto fromHex = [](const char *hex) {
         QByteArray bytes(1, '\0');
@@ -92,6 +75,9 @@ void CryptoTest::fullWidthDsa()
     QByteArray changed = digest;
     changed[31] = char(0xf1);
     QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, changed, signature));
+    auto damaged = signature;
+    damaged.r = group.q();
+    QVERIFY(!QcaOtr::dsaVerifyDigest(publicKey, digest, damaged));
     for (const auto *provider : QCA::providers()) {
         if (!provider->features().contains(QStringLiteral("dsa-raw")))
             continue;

@@ -16,9 +16,6 @@ on:
 permissions:
   contents: read
 
-env:
-  QCA_VERSION: 3.0.11
-
 jobs:
   test:
     name: Qt ${{ matrix.qt }} / Linux
@@ -37,51 +34,36 @@ jobs:
         run: |
           sudo apt-get update
           if [[ '${{ matrix.qt }}' == '6' ]]; then
-            sudo apt-get install -y cmake ninja-build pkg-config qt6-base-dev libssl-dev libotr5-dev unzip curl
+            sudo apt-get install -y cmake ninja-build pkg-config qt6-base-dev libssl-dev libotr5-dev
           else
             sudo apt-get install -y cmake ninja-build pkg-config qtbase5-dev libssl-dev libotr5-dev
           fi
 
-      - name: Install released QCA3 Qt6 packages
-        if: matrix.qt == '6'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir qca-packages
-          curl -fL \
-            "https://github.com/psi-im/qca/releases/download/v${QCA_VERSION}/qca3-deb-ubuntu-24.04.zip" \
-            -o qca3.zip
-          unzip -q qca3.zip -d qca-packages
-          sudo apt-get install -y ./qca-packages/*.deb
-
-          plugin_dir=$(find /usr/lib -type d -path '*/qca3-qt6/crypto' -print -quit)
-          test -n "$plugin_dir"
-          echo "QCA_PLUGIN_PATH=$(dirname "$plugin_dir")" >> "$GITHUB_ENV"
-
-      - name: Checkout QCA3 with raw DSA for Qt5
-        if: matrix.qt == '5'
-        uses: actions/checkout@v4
+      - name: Checkout QCA with raw DSA
+        uses: actions/checkout@v5
         with:
           repository: psi-im/qca
           ref: 05f03c7864aa58c1feed8658803ccec0796632ef
           path: qca
+          fetch-depth: 0
 
-      - name: Build and install QCA3 Qt5
-        if: matrix.qt == '5'
+      - name: Build and install QCA3
         shell: bash
         run: |
+          set -euo pipefail
+          qt6=OFF
+          if [[ '${{ matrix.qt }}' == '6' ]]; then qt6=ON; fi
           cmake -S qca -B qca-build -G Ninja \
-            -DBUILD_WITH_QT6=OFF \
-            -DBUILD_TESTS=OFF \
-            -DBUILD_TOOLS=OFF \
-            -DBUILD_PLUGINS=ossl \
+            -DBUILD_WITH_QT6="$qt6" \
+            -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DBUILD_PLUGINS=ossl \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/qca-install"
-          cmake --build qca-build
+          cmake --build qca-build --parallel 2
           cmake --install qca-build
-
+          plugin_dir=$(find qca-install -type d -path '*/crypto' -print -quit)
+          test -n "$plugin_dir"
           echo "QCA_PREFIX=$PWD/qca-install" >> "$GITHUB_ENV"
-          echo "QCA_PLUGIN_PATH=$PWD/qca-install/lib/qca3-qt5" >> "$GITHUB_ENV"
+          echo "QCA_PLUGIN_PATH=$PWD/$(dirname "$plugin_dir")" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$PWD/qca-install/lib" >> "$GITHUB_ENV"
 
       - name: Build qca-otr

@@ -5,6 +5,8 @@
 
 #include "qca-otr/session.h"
 
+#include "dsafixture.h"
+
 #include <QTest>
 #include <QtCrypto>
 
@@ -13,15 +15,6 @@ namespace {
 constexpr quint32 AliceInstance = 0x11111111;
 constexpr quint32 BobInstance   = 0x22222222;
 
-QcaOtr::DsaPrivateKey toyKey(int x)
-{
-    QcaOtr::DsaPrivateKey key;
-    key.domain.p = QCA::BigInteger(23);
-    key.domain.q = QCA::BigInteger(11);
-    key.domain.g = QCA::BigInteger(2);
-    key.x        = QCA::BigInteger(x);
-    return key;
-}
 
 QCA::SecureArray secret(const char *text) { return QCA::SecureArray(QByteArray(text)); }
 
@@ -83,8 +76,8 @@ void SmpSessionTest::cleanupTestCase() { delete initializer_; }
 
 void SmpSessionTest::matchingSecretsSucceed()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, &bob));
 
     QVector<QByteArray> messages;
@@ -119,8 +112,8 @@ void SmpSessionTest::matchingSecretsSucceed()
 
 void SmpSessionTest::differentSecretsFail()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, &bob));
 
     QVector<QByteArray> messages;
@@ -143,8 +136,8 @@ void SmpSessionTest::differentSecretsFail()
 
 void SmpSessionTest::questionAndAbort()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, &bob));
 
     QVector<QByteArray> messages;
@@ -165,8 +158,8 @@ void SmpSessionTest::questionAndAbort()
 
 void SmpSessionTest::malformedAndUnexpectedTlvs()
 {
-    QcaOtr::OtrSession alice(toyKey(3), AliceInstance);
-    QcaOtr::OtrSession bob(toyKey(6), BobInstance);
+    QcaOtr::OtrSession alice(testDsaKey(3), AliceInstance);
+    QcaOtr::OtrSession bob(testDsaKey(6), BobInstance);
     QVERIFY(completeHandshake(&alice, &bob));
 
     QVector<QcaOtr::Tlv> tlvs;
