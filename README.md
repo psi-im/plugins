@@ -9,6 +9,10 @@ This repository contains all Psi plugins which their developers prefer to mainta
 * dev/		- plugins in development stage (may be incomplete or unstable)
 * deprecated/	- plugins which don't work and not supported anymore (stored for historical reasons)
 
+## Cryptographic dependency
+
+The OTR plugin includes `qca-otr`, an OTR implementation using [QCA3 (Qt Cryptographic Architecture 3)](https://psi-im.github.io/qca/). Its standalone CMake build requires QCA 3.3.0 or newer, with matching Qt major version and the necessary crypto provider. See [QCA3 releases](https://github.com/psi-im/qca/releases) for SDKs and source archives.
+
 ## Installation
 
 Normally you don't need to compile these plugins yourself: they are distributed together with main program
