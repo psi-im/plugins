@@ -107,6 +107,40 @@ jobs:
         shell: bash
         run: ctest --test-dir qca-otr-build --output-on-failure
 
+  static-qca:
+    name: Qt 6 / Linux / static QCA
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config qt6-base-dev libssl-dev libotr5-dev
+      # Until QCA 3.4.1 is released, test its merged discovery API from source.
+      - uses: actions/checkout@v4
+        with:
+          repository: psi-im/qca
+          ref: b3a8e54a183024c2a3deb0e5e7f48280b63c1146
+          path: qca
+          fetch-depth: 0
+      - name: Build private static QCA
+        run: |
+          cmake -S qca -B qca-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/qca-install" \
+            -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_PLUGINS=ossl \
+            -DBUILD_OSSL_STATIC_PROVIDER=ON -DLOAD_SHARED_PLUGINS=OFF \
+            -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF
+          cmake --build qca-build --parallel 2
+          cmake --install qca-build
+      - name: Build and test static OTR
+        run: |
+          cmake -S generic/otrplugin/qca-otr -B qca-otr-build -G Ninja \
+            -DQT_DEFAULT_MAJOR_VERSION=6 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/qca-install" \
+            -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=ON
+          cmake --build qca-otr-build --parallel 2
+          ctest --test-dir qca-otr-build --output-on-failure
+
   windows-qt5:
     name: Qt 5 / Windows 7 baseline
     runs-on: windows-2022
@@ -155,7 +189,7 @@ jobs:
           plugin="$(find qca-sdk -type f -iname '*qca-ossl*.dll' -print -quit)"
           test -n "$plugin"
           objdump -p "$plugin" | grep 'DLL Name:'
-          echo "QCA_PLUGIN_PATH=$(cygpath -w "$(dirname "$(dirname "$plugin")")")" >> "$GITHUB_ENV"
+          echo "QCA_PLUGIN_PATH=$(cygpath -aw "$(dirname "$(dirname "$plugin")")")" >> "$GITHUB_ENV"
 
       - name: Build and run qca-otr native tests
         shell: msys2 {0}
