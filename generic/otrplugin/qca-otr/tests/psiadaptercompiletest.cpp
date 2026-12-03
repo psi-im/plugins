@@ -23,14 +23,14 @@ int main()
     HtmlNormalizer normalizer(QStringLiteral("<body><b>broken <i>rich text</body>"));
     QDomDocument document;
     QString plainText;
-    const auto body = normalizer.output(document, &plainText);
+    const auto body = normalizer.output(document, plainText);
     if (body.namespaceURI() != QStringLiteral("http://www.w3.org/1999/xhtml")
         || plainText != QStringLiteral("broken rich text")
         || body.text() != plainText)
         return 3;
 
     const auto escaped = HtmlNormalizer(QStringLiteral("&lt;b&gt;literal&lt;/b&gt; <b>formatted</b>"))
-                             .output(document, &plainText);
+                             .output(document, plainText);
     if (plainText != QStringLiteral("<b>literal</b> formatted") || escaped.text() != plainText)
         return 4;
 
