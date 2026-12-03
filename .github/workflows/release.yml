@@ -32,7 +32,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a version tag such as 1.6"; exit 1; }
+          [[ "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::Expected a version tag such as 1.6 or 1.6.2"; exit 1; }
           git fetch --force --tags
           test "$(git tag --list "$RELEASE_TAG")" = "$RELEASE_TAG"
           source_sha=$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")
