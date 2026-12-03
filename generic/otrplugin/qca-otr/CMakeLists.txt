@@ -59,7 +59,8 @@ target_link_libraries(qca-otr
 )
 
 # A static QCA3 does not load providers from disk. Its crypto provider must be
-# linked into every final binary and registered programmatically.
+# linked into every final binary and registered programmatically. Static
+# consumers require the explicit provider discovery API (QCA 3.4.1 or newer).
 set(_qca3_static FALSE)
 set(_qca3_link_libraries Qca3::Qca)
 
@@ -102,8 +103,11 @@ if(_qca3_static)
         "extern \"C\" QCA::Provider *qca_ossl_create_provider();\n"
         "namespace {\n"
         "struct QcaOsslProviderRegistrar {\n"
-        "    QCA::Initializer init;\n"
-        "    QcaOsslProviderRegistrar() { QCA::insertProvider(qca_ossl_create_provider(), 100); }\n"
+        "    QCA::Initializer init{QCA::Practical, 64, QCA::ProviderDiscovery::ExplicitOnly};\n"
+        "    QcaOsslProviderRegistrar() {\n"
+        "        if (!QCA::insertProvider(qca_ossl_create_provider(), 100))\n"
+        "            qFatal(\"OTR: failed to register private QCA provider\");\n"
+        "    }\n"
         "};\n"
         "QcaOsslProviderRegistrar qcaOsslProviderRegistrar;\n"
         "}\n")
