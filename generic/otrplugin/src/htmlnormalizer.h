@@ -24,8 +24,8 @@ public:
     /** Returns the normalized XHTML body serialized as text. */
     QString output() const;
 
-    /** Returns the normalized body as an element owned by @p document. */
-    QDomElement output(QDomDocument &document) const;
+    /** Returns the normalized body owned by @p document and its plain-text fallback, if requested. */
+    QDomElement output(QDomDocument &document, QString *plainText = nullptr) const;
 
 private:
     QString input_;
