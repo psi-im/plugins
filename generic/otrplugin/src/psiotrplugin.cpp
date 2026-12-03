@@ -742,16 +742,12 @@ bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageE
         if (Qt::mightBeRichText(decrypted)) {
             QDomDocument   document = messageElement.ownerDocument();
             HtmlNormalizer normalizer(decrypted);
-            QDomElement    normalizedBody = normalizer.output(document);
+            QDomElement    normalizedBody = normalizer.output(document, bodyText);
 
             auto htmlElement = document.createElementNS(QStringLiteral("http://jabber.org/protocol/xhtml-im"),
                                                         QStringLiteral("html"));
             htmlElement.appendChild(normalizedBody);
             messageElement.appendChild(htmlElement);
-
-            QTextDocument plainText;
-            plainText.setHtml(decrypted);
-            bodyText = plainText.toPlainText();
         } else {
             // Legacy OTR clients commonly treat the OTR payload as HTML even
             // without an XHTML-IM wrapper, so undo the entity escaping used on

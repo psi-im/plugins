@@ -21,11 +21,8 @@ class HtmlNormalizer {
 public:
     explicit HtmlNormalizer(QString html);
 
-    /** Returns the normalized XHTML body serialized as text. */
-    QString output() const;
-
-    /** Returns the normalized body as an element owned by @p document. */
-    QDomElement output(QDomDocument &document) const;
+    /** Returns the normalized XHTML body and its plain-text fallback. */
+    QDomElement output(QDomDocument &document, QString &plainText) const;
 
 private:
     QString input_;

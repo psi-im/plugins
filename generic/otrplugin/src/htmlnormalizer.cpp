@@ -8,18 +8,16 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QTextDocument>
-#include <QTextStream>
 
 #include <utility>
 
-namespace {
+HtmlNormalizer::HtmlNormalizer(QString html) : input_(std::move(html)) { }
 
-constexpr auto XhtmlNamespace = "http://www.w3.org/1999/xhtml";
-
-QDomElement normalizedBody(QDomDocument &target, const QString &input)
+QDomElement HtmlNormalizer::output(QDomDocument &target, QString &plainText) const
 {
     QTextDocument richText;
-    richText.setHtml(input);
+    richText.setHtml(input_);
+    plainText = richText.toPlainText();
 
     QDomDocument normalized;
 #if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
@@ -29,16 +27,11 @@ QDomElement normalizedBody(QDomDocument &target, const QString &input)
         = normalized.setContent(richText.toHtml(), QDomDocument::ParseOption::UseNamespaceProcessing);
     const bool parsed = static_cast<bool>(parseResult);
 #endif
-    if (!parsed) {
-        QDomElement body = target.createElementNS(QString::fromLatin1(XhtmlNamespace), QStringLiteral("body"));
-        body.appendChild(target.createTextNode(richText.toPlainText()));
-        return body;
-    }
-
-    const QDomElement sourceBody = normalized.documentElement().firstChildElement(QStringLiteral("body"));
-    QDomElement       body       = target.createElementNS(QString::fromLatin1(XhtmlNamespace), QStringLiteral("body"));
+    const QDomElement sourceBody = parsed ? normalized.documentElement().firstChildElement(QStringLiteral("body"))
+                                          : QDomElement();
+    QDomElement body = target.createElementNS(QStringLiteral("http://www.w3.org/1999/xhtml"), QStringLiteral("body"));
     if (sourceBody.isNull()) {
-        body.appendChild(target.createTextNode(richText.toPlainText()));
+        body.appendChild(target.createTextNode(plainText));
         return body;
     }
 
@@ -46,19 +39,3 @@ QDomElement normalizedBody(QDomDocument &target, const QString &input)
         body.appendChild(target.importNode(node, true));
     return body;
 }
-
-} // namespace
-
-HtmlNormalizer::HtmlNormalizer(QString html) : input_(std::move(html)) { }
-
-QString HtmlNormalizer::output() const
-{
-    QDomDocument      document;
-    const QDomElement body = normalizedBody(document, input_);
-    QString           result;
-    QTextStream       stream(&result);
-    body.save(stream, 0);
-    return result;
-}
-
-QDomElement HtmlNormalizer::output(QDomDocument &document) const { return normalizedBody(document, input_); }
