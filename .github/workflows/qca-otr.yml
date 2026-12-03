@@ -116,13 +116,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config qt6-base-dev libssl-dev libotr5-dev
-      # Until QCA 3.4.1 is released, test its merged discovery API from source.
-      - uses: actions/checkout@v4
-        with:
-          repository: psi-im/qca
-          ref: b3a8e54a183024c2a3deb0e5e7f48280b63c1146
-          path: qca
-          fetch-depth: 0
+      - name: Checkout locked QCA release
+        run: |
+          set -euo pipefail
+          tag=$(python3 -c 'import json; print(json.load(open("dependencies.lock.json"))["qca"]["tag"])')
+          commit=$(python3 -c 'import json; print(json.load(open("dependencies.lock.json"))["qca"]["commit"])')
+          git clone --depth 1 --branch "$tag" https://github.com/psi-im/qca.git qca
+          test "$(git -C qca rev-parse HEAD)" = "$commit"
       - name: Build private static QCA
         run: |
           cmake -S qca -B qca-build -G Ninja \
