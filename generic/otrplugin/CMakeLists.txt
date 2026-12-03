@@ -107,6 +107,15 @@ target_link_libraries(
     QcaOtr::QcaOtr
 )
 
+# Only Qt's loader entry points form the ELF plugin ABI. In particular, a
+# statically linked QCA/provider must never interpose another QCA in Psi.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_otr_exports "${CMAKE_CURRENT_LIST_DIR}/otrplugin.exports")
+    set_property(TARGET ${PLUGIN} APPEND_STRING PROPERTY LINK_FLAGS
+        " -Wl,--version-script,\"${_otr_exports}\"")
+    set_property(TARGET ${PLUGIN} APPEND PROPERTY LINK_DEPENDS "${_otr_exports}")
+endif()
+
 install(
     TARGETS
     ${PLUGIN}

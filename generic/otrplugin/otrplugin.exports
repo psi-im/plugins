@@ -1,0 +1,8 @@
+{
+    global:
+        qt_plugin_instance;
+        qt_plugin_query_metadata;
+        qt_plugin_query_metadata_v2;
+    local:
+        *;
+};
