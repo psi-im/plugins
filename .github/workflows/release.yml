@@ -12,15 +12,14 @@ permissions:
   contents: write
   actions: write
 
-concurrency:
-  group: plugins-release
-  cancel-in-progress: false
-
 jobs:
   release:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/'))
+    concurrency:
+      group: plugins-release
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
