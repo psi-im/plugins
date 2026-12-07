@@ -44,7 +44,7 @@ bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
     if (!m_optionHost->getPluginOption("auto-import", true).toBool())
         return false;
 
-    if (stanza.tagName() != "message" && stanza.attribute("type") != "chat")
+    if (stanza.tagName() != "message" || stanza.attribute("type") != "chat")
         return false;
 
     QString body = stanza.firstChildElement("body").text();
@@ -59,7 +59,7 @@ bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
         return false;
     }
 
-    QString key = body.mid(start, end - start);
+    const QString key = body.mid(start, end - start + QStringLiteral("-----END PGP PUBLIC KEY BLOCK-----").size());
 
     GpgProcess        gpg;
     const QStringList arguments { "--batch", "--import" };

@@ -19,6 +19,8 @@
  */
 
 #include "openpgpplugin.h"
+#include "openpgpencryptionprovider.h"
+#include "encryptionmethodaccessinghost.h"
 #include "accountinfoaccessinghost.h"
 #include "activetabaccessinghost.h"
 #include "gpgprocess.h"
@@ -44,6 +46,7 @@ OpenPgpPlugin::OpenPgpPlugin() : m_pgpMessaging(new OpenPgpMessaging())
 
 OpenPgpPlugin::~OpenPgpPlugin()
 {
+    disable();
     delete m_pgpMessaging;
     m_pgpMessaging = nullptr;
 }
@@ -59,9 +62,38 @@ QWidget *OpenPgpPlugin::options()
     return qobject_cast<QWidget *>(m_optionsDialog);
 }
 
-bool OpenPgpPlugin::enable() { return true; }
+bool OpenPgpPlugin::enable()
+{
+    if (m_provider)
+        return true;
+    if (!m_encryptionHost || !m_accountInfo) {
+        qWarning("OpenPGP: encryption provider API is not available");
+        return false;
+    }
+    m_provider = new OpenPgpEncryptionProvider(m_accountInfo);
+    if (!m_encryptionHost->registerEncryptionMethod(m_provider)) {
+        delete m_provider;
+        m_provider = nullptr;
+        qWarning("OpenPGP: could not register encryption method");
+        return false;
+    }
+    return true;
+}
 
-bool OpenPgpPlugin::disable() { return true; }
+bool OpenPgpPlugin::disable()
+{
+    if (m_provider) {
+        m_encryptionHost->unregisterEncryptionMethod(m_provider);
+        delete m_provider;
+        m_provider = nullptr;
+    }
+    return true;
+}
+
+void OpenPgpPlugin::setEncryptionMethodAccessingHost(EncryptionMethodAccessingHost *host)
+{
+    m_encryptionHost = host;
+}
 
 void OpenPgpPlugin::applyOptions() { m_optionsDialog->saveSettings(); }
 
