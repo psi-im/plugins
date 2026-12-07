@@ -54,6 +54,7 @@ set( _HDRS
     src/addkeydlg.h
     src/openpgpmessaging.h
     src/openpgpplugin.h
+    src/openpgpencryptionprovider.h
     src/pgpkeydlg.h
     src/pgputil.h
     src/lineeditwidget.h
@@ -68,6 +69,7 @@ set( _SRCS
     src/addkeydlg.cpp
     src/openpgpmessaging.cpp
     src/openpgpplugin.cpp
+    src/openpgpencryptionprovider.cpp
     src/pgpkeydlg.cpp
     src/pgputil.cpp
     src/lineeditwidget.cpp

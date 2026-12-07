@@ -21,6 +21,7 @@
 #pragma once
 
 #include "accountinfoaccessor.h"
+#include "encryptionmethodaccessor.h"
 #include "activetabaccessor.h"
 #include "applicationinfoaccessinghost.h"
 #include "optionaccessor.h"
@@ -32,6 +33,7 @@
 #include <QAction>
 
 class OpenPgpMessaging;
+class OpenPgpEncryptionProvider;
 class Options;
 class QMenu;
 
@@ -43,11 +45,12 @@ class OpenPgpPlugin : public QObject,
                       public OptionAccessor,
                       public StanzaSender,
                       public ActiveTabAccessor,
-                      public AccountInfoAccessor {
+                      public AccountInfoAccessor,
+                      public EncryptionMethodAccessor {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.OpenPGP" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin PluginInfoProvider StanzaFilter PsiAccountController OptionAccessor StanzaSender
-                     ActiveTabAccessor AccountInfoAccessor)
+                     ActiveTabAccessor AccountInfoAccessor EncryptionMethodAccessor)
 
 public:
     OpenPgpPlugin();
@@ -86,6 +89,9 @@ public:
     // from ActiveTabAccessor
     void setActiveTabAccessingHost(ActiveTabAccessingHost *host) override;
 
+    // from EncryptionMethodAccessor
+    void setEncryptionMethodAccessingHost(EncryptionMethodAccessingHost *host) override;
+
     // from AccountInfoAccessor
     void setAccountInfoAccessingHost(AccountInfoAccessingHost *host) override;
 
@@ -99,6 +105,8 @@ private:
     bool isEnabled() const;
 
 private:
+    EncryptionMethodAccessingHost *m_encryptionHost = nullptr;
+    OpenPgpEncryptionProvider *m_provider = nullptr;
     OpenPgpMessaging          *m_pgpMessaging  = nullptr;
     QAction                   *m_action        = nullptr;
     Options                   *m_optionsDialog = nullptr;
