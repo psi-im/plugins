@@ -7,12 +7,14 @@
 #include <QCoreApplication>
 #include <QDomDocument>
 #include <QPointer>
+#include <QLoggingCategory>
 #include <QProcess>
 #include <memory>
 
 using OpenPgpPluginNamespace::GpgProcess;
 
 namespace {
+Q_LOGGING_CATEGORY(openPgpLog, "psi.openpgp.provider", QtWarningMsg)
 using Provider = EncryptionMethodProvider;
 constexpr auto EncryptedNamespace = "jabber:x:encrypted";
 constexpr auto EmeNamespace = "urn:xmpp:eme:0";
@@ -119,7 +121,10 @@ public:
         run({ "--no-tty", "--armor", "--always-trust", "--encrypt", "--recipient", "0x" + key },
             body.text().toUtf8(), context,
             [document, message, completion = std::move(completion)](bool success, QByteArray output, QString error) mutable {
-                const auto encrypted = success ? PGPUtil::instance().stripHeaderFooter(QString::fromUtf8(output)) : QString();
+                const auto armor = QString::fromUtf8(output);
+                const auto encrypted = success && armor.startsWith(QStringLiteral("-----BEGIN PGP MESSAGE-----"))
+                    && armor.contains(QStringLiteral("-----END PGP MESSAGE-----"))
+                    ? PGPUtil::instance().stripHeaderFooter(armor) : QString();
                 if (encrypted.isEmpty()) {
                     completion(failure(Provider::Error::CryptoError, error.isEmpty() ? tr("OpenPGP encryption failed") : error));
                     return;
@@ -142,6 +147,7 @@ public:
                 Provider::Result result;
                 result.success = true;
                 result.stanza = message;
+                qCDebug(openPgpLog) << "encrypted body through provider";
                 completion(std::move(result));
             });
     }
@@ -157,9 +163,12 @@ public:
         QDomDocument document;
         auto message = document.importNode(stanza, true).toElement();
         document.appendChild(message);
-        run({ "--no-tty", "--decrypt" }, PGPUtil::instance().addHeaderFooter(encrypted.text(), 0).toUtf8(),
+        run({ "--no-tty", "--status-fd=2", "--decrypt" },
+            PGPUtil::instance().addHeaderFooter(encrypted.text(), 0).toUtf8(),
             context, [document, message, completion = std::move(completion)](bool success, QByteArray output, QString error) mutable {
-                if (!success) {
+                // gpg --decrypt can also emit text from a signed-only
+                // packet. Require the actual successful decryption status.
+                if (!success || !error.split(QLatin1Char('\n')).contains(QStringLiteral("[GNUPG:] DECRYPTION_OKAY"))) {
                     completion(failure(Provider::Error::CryptoError, error.isEmpty() ? tr("OpenPGP decryption failed") : error));
                     return;
                 }
@@ -178,6 +187,7 @@ public:
                 // XEP-0027 does not authenticate the sender of the ciphertext.
                 // Do not manufacture a verified sender identity or key.
                 result.metadata.details.insert(QStringLiteral("senderAuthenticated"), false);
+                qCDebug(openPgpLog) << "decrypted body through provider";
                 completion(std::move(result));
             });
     }
