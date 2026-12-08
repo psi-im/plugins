@@ -69,7 +69,8 @@ followed by the UTF-8 RTT XML. The value must fit the OTR 16-bit length.
 This is a private extension, not an assigned or standardized OTR TLV.
 Legacy peers never receive RTT TLVs from the sender. Ordinary encrypted
 text and OTR control messages keep their existing encoding. Incoming
-RTT is accepted only from authenticated Data Messages, never outer XML.
+RTT is accepted only from authenticated, live Data Messages carrying a single
+RTT TLV (optional padding), never from delayed stanzas or outer XML.
 No AKE, plaintext fallback or asynchronous protocol send is initiated by
 an RTT encryption operation. FullContent here supports standalone RTT
 only; other full-content requests fail closed. This first implementation

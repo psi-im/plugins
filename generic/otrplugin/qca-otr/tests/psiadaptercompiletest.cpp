@@ -49,5 +49,17 @@ int main()
     if (!psiotr::OtrRtt::decode(payload + "<extra/>", document).isNull())
         return 7;
 
+    using namespace psiotr::OtrRtt;
+    const QcaOtr::Tlv valid { TlvType, payload };
+    const QcaOtr::Tlv padding { 0, QByteArray(4, '\0') };
+    const QcaOtr::Tlv unrelated { 0x1234, QByteArray("unrelated") };
+    if (psiotr::OtrRtt::payload({}, { padding, valid }) != payload
+        || !psiotr::OtrRtt::payload({}, { valid, valid }).isEmpty()
+        || !psiotr::OtrRtt::payload({}, { valid, unrelated }).isEmpty()
+        || !psiotr::OtrRtt::payload("ordinary text", { valid }).isEmpty()
+        || !psiotr::OtrRtt::payload({}, { { TlvType, QByteArray("wrong version") } }).isEmpty()
+        || !psiotr::OtrRtt::payload({}, { { TlvType, prefix() + QByteArray(65536, 'x') } }).isEmpty())
+        return 8;
+
     return 0;
 }

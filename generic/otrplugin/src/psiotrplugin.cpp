@@ -268,23 +268,29 @@ public:
                 completion(std::move(result));
                 return;
             }
-            if (!canEncryptBody(stanza)) {
-                // Preserve the previously explicit body-only fallback for ordinary
-                // messages. It must never be used to strip an RTT extension.
-                if (!operation.options.value(QStringLiteral("bodyOnlyFallback")).toBool()
+            // The adapter no longer performs the body fallback for providers
+            // advertising FullContent. Preserve its previous behavior for OTR's
+            // ordinary messages, but never discard a live RTT extension.
+            if (operation.options.value(QStringLiteral("bodyOnlyFallback")).toBool()) {
+                const auto body = messageBody(stanza);
+                if (body.isNull() || body.text().isEmpty()
                     || !stanza.elementsByTagNameNS(QString::fromLatin1(OtrRtt::Namespace), QStringLiteral("rtt")).isEmpty()) {
-                    completion(failed(Error::InvalidInput, tr("OTR can encrypt only a single direct message text body")));
-                    return;
-                }
-                QDomDocument document;
-                auto message = document.importNode(stanza, true).toElement();
-                document.appendChild(message);
-                keepEnvelope(message, messageBody(message));
-                if (!canEncryptBody(message)) {
                     completion(failed(Error::InvalidInput, tr("Missing encrypted body fallback")));
                     return;
                 }
+                QDomDocument document;
+                auto message = document.importNode(stanza, false).toElement();
+                document.appendChild(message);
+                message.appendChild(document.importNode(body, true));
+                for (auto child = stanza.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+                    if (child.namespaceURI() == QLatin1String("urn:xmpp:hints"))
+                        message.appendChild(document.importNode(child, true));
+                }
                 provider_->encrypt(account_, contact_, message, context, std::move(completion));
+                return;
+            }
+            if (!canEncryptBody(stanza)) {
+                completion(failed(Error::InvalidInput, tr("OTR can encrypt only a single direct message text body")));
                 return;
             }
             provider_->encrypt(account_, contact_, stanza, context, std::move(completion));
@@ -424,10 +430,12 @@ public:
     bool fullContentAvailable(int account, const QString &endpointJid) const override
     {
         if (!plugin_->otrEnabled() || !endpointJid.contains(QLatin1Char('/')) || !plugin_->m_contactInfo
+            || !plugin_->m_accountInfo
             || !plugin_->m_contactInfo->hasCaps(account, endpointJid, { QString::fromLatin1(OtrRtt::Feature) }))
             return false;
         const auto id = plugin_->m_accountInfo->getId(account);
-        return plugin_->m_otrConnection->getMessageState(id, endpointJid) == OTR_MESSAGESTATE_ENCRYPTED;
+        return !id.isEmpty() && id != QLatin1String("-1")
+            && plugin_->m_otrConnection->getMessageState(id, endpointJid) == OTR_MESSAGESTATE_ENCRYPTED;
     }
 
     Session *startSession(int account, const Context &sessionContext) override
@@ -803,7 +811,9 @@ bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageE
     if (!rtt.isEmpty()) {
         auto document = messageElement.ownerDocument();
         const auto element = OtrRtt::decode(rtt, document);
-        if (!fullContent || element.isNull() || !contact.contains(QLatin1Char('/'))) {
+        if (!fullContent || element.isNull() || !contact.contains(QLatin1Char('/'))
+            || !messageElement.elementsByTagNameNS(QStringLiteral("urn:xmpp:delay"), QStringLiteral("delay")).isEmpty()
+            || !messageElement.elementsByTagNameNS(QStringLiteral("jabber:x:delay"), QStringLiteral("x")).isEmpty()) {
             messageElement = {};
             return false;
         }

@@ -354,15 +354,7 @@ psiotr::OtrMessageType OtrInternal::decryptMessage(const QString &account, const
     case QcaOtr::SessionStatus::Message:
         if (result.plaintext.isEmpty() && !result.tlvs.isEmpty()) {
             if (rtt) {
-                for (const auto &tlv : result.tlvs) {
-                    if (tlv.type != psiotr::OtrRtt::TlvType || !tlv.value.startsWith(psiotr::OtrRtt::prefix()))
-                        continue;
-                    if (!rtt->isEmpty()) {
-                        rtt->clear(); // Ambiguous duplicate extension.
-                        return psiotr::OTR_MESSAGETYPE_IGNORE;
-                    }
-                    *rtt = tlv.value;
-                }
+                *rtt = psiotr::OtrRtt::payload(result.plaintext, result.tlvs);
                 if (!rtt->isEmpty())
                     return psiotr::OTR_MESSAGETYPE_OTR;
             }

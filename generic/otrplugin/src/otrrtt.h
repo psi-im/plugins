@@ -3,6 +3,7 @@
 
 #include <QDomDocument>
 #include <QXmlStreamReader>
+#include <qca-otr/tlv.h>
 
 namespace psiotr::OtrRtt {
 // Private, versioned extension; not an assigned OTR TLV number.
@@ -11,7 +12,29 @@ constexpr quint16 TlvType = 0x5053;
 constexpr auto Feature = "https://psi-im.org/protocol/otr-rtt/0";
 constexpr auto Namespace = "urn:xmpp:rtt:0";
 
-inline QByteArray prefix() { return QByteArray(Feature) + '\0'; }
+inline const QByteArray &prefix()
+{
+    static const QByteArray value = QByteArray(Feature) + '\0';
+    return value;
+}
+
+// Extract only an unambiguous, standalone application TLV from authenticated
+// OTR data. Padding is allowed; other control/application TLVs are not.
+inline QByteArray payload(const QByteArray &plaintext, const QVector<QcaOtr::Tlv> &tlvs)
+{
+    if (!plaintext.isEmpty())
+        return {};
+    QByteArray result;
+    for (const auto &tlv : tlvs) {
+        if (tlv.type == static_cast<quint16>(QcaOtr::TlvType::Padding))
+            continue;
+        if (tlv.type != TlvType || !result.isEmpty() || !tlv.value.startsWith(prefix())
+            || tlv.value.size() <= prefix().size() || tlv.value.size() > 65535)
+            return {};
+        result = tlv.value;
+    }
+    return result;
+}
 
 inline bool isRtt(const QDomElement &element)
 {
