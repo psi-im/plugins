@@ -110,6 +110,7 @@ private:
 private:
     EncryptionMethodAccessingHost *m_encryptionHost = nullptr;
     OpenPgpEncryptionProvider *m_provider = nullptr;
+    OpenPgpEncryptionProvider *m_oxProvider = nullptr;
     OpenPgpMessaging          *m_pgpMessaging  = nullptr;
     QAction                   *m_action        = nullptr;
     Options                   *m_optionsDialog = nullptr;

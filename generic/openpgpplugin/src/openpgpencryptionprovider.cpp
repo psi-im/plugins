@@ -278,8 +278,8 @@ QString tr(const char *message) { return QCoreApplication::translate("OpenPgpEnc
 
 class OpenPgpSession final : public QObject, public Provider::Session {
 public:
-    OpenPgpSession(AccountInfoAccessingHost *host, ContactInfoAccessingHost *contacts, int account, const Provider::Context &session) :
-        host_(host), contacts_(contacts), account_(account), recipients_(session.recipients) {}
+    OpenPgpSession(AccountInfoAccessingHost *host, ContactInfoAccessingHost *contacts, int account, const Provider::Context &session, bool ox) :
+        host_(host), contacts_(contacts), account_(account), recipients_(session.recipients), ox_(ox) {}
 
     ~OpenPgpSession() override
     {
@@ -292,8 +292,12 @@ public:
     void encryptStanza(const QDomElement &stanza, const Provider::Context &operation, QObject *context,
                        Provider::Completion completion) override
     {
-        if (operation.requireFullContent || (recipients_.size() == 1 && supportsOx(contacts_, account_, recipients_.first()))) {
+        if (ox_) {
             encryptOx(stanza, operation, context, std::move(completion));
+            return;
+        }
+        if (operation.requireFullContent) {
+            completion(failure(Provider::Error::Unsupported, tr("Legacy OpenPGP protects only the body")));
             return;
         }
         const auto body = child(stanza, QStringLiteral("jabber:client"), QStringLiteral("body"));
@@ -349,7 +353,7 @@ public:
     void decryptStanza(const QDomElement &stanza, const Provider::Context &, QObject *context,
                        Provider::Completion completion) override
     {
-        if (!child(stanza, QLatin1String(OxNamespace), QStringLiteral("openpgp")).isNull()) {
+        if (ox_) {
             decryptOx(stanza, context, std::move(completion));
             return;
         }
@@ -397,7 +401,7 @@ private:
         const auto to = stanza.attribute(QStringLiteral("to"));
         if (!context || !directMessage(stanza) || recipients_.size() != 1 || operation.recipients.size() != 1
             || bare(to) != bare(recipients_.first()) || bare(to) != bare(operation.recipients.first())
-            || !supportsOx(contacts_, account_, recipients_.first())) {
+            || (operation.requireFullContent && !supportsOx(contacts_, account_, recipients_.first()))) {
             completion(failure(Provider::Error::Unsupported, tr("The peer does not support full-content OpenPGP")));
             return;
         }
@@ -457,14 +461,15 @@ private:
             [this, doc, message, from, to, assigned, context = QPointer<QObject>(context), completion = std::move(completion)]
             (bool ok, QByteArray plain, QString status) mutable {
                 const auto signer = ok ? verifiedSigner(status, assigned) : QString();
-                const auto payload = checkedPayload(parsePayload(plain), to);
+                const auto payloadDoc = parsePayload(plain);
+                const auto payload = checkedPayload(payloadDoc, to);
                 if (signer.isEmpty() || payload.isNull() || !context) {
                     completion(failure(Provider::Error::AuthenticationFailed, tr("OpenPGP signature or recipient verification failed")));
                     return;
                 }
                 const auto identity = fingerprint(message);
                 run({ "--no-tty", "--with-colons", "--list-keys", QStringLiteral("0x") + signer }, {}, context,
-                    [doc, message, from, signer, payload, payloadDoc = payload.ownerDocument(), identity,
+                    [doc, message, from, signer, payload, payloadDoc, identity,
                      completion = std::move(completion)](bool ok, QByteArray keys, QString) mutable {
                         Q_UNUSED(payloadDoc);
                         if (!ok || !hasXmppUid(keys, signer, from)) {
@@ -477,8 +482,18 @@ private:
                                 message.removeChild(e);
                             e = next;
                         }
-                        for (auto e = payload.firstChildElement(); !e.isNull(); e = e.nextSiblingElement())
-                            message.appendChild(doc.importNode(e, true));
+                        for (auto e = payload.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+                            auto restored = doc.importNode(e, true).toElement();
+                            if (e.namespaceURI() == QLatin1String("jabber:server")) {
+                                restored = doc.createElementNS(QStringLiteral("jabber:client"), e.localName());
+                                const auto attrs = e.attributes();
+                                for (int i = 0; i < attrs.size(); ++i)
+                                    restored.setAttributeNodeNS(doc.importNode(attrs.item(i), true).toAttr());
+                                for (auto n = e.firstChild(); !n.isNull(); n = n.nextSibling())
+                                    restored.appendChild(doc.importNode(n, true));
+                            }
+                            message.appendChild(restored);
+                        }
                         Provider::Result result;
                         result.success = true;
                         result.stanza = message;
@@ -533,35 +548,36 @@ private:
     ContactInfoAccessingHost *contacts_;
     int account_;
     QStringList recipients_;
+    bool ox_;
 };
 } // namespace
 
-OpenPgpEncryptionProvider::OpenPgpEncryptionProvider(AccountInfoAccessingHost *accountInfo, ContactInfoAccessingHost *contacts) :
-    accountInfo_(accountInfo), contacts_(contacts), gpgAvailable_(PGPUtil::instance().pgpAvailable())
+OpenPgpEncryptionProvider::OpenPgpEncryptionProvider(AccountInfoAccessingHost *accountInfo, ContactInfoAccessingHost *contacts, bool ox) :
+    accountInfo_(accountInfo), contacts_(contacts), ox_(ox), gpgAvailable_(PGPUtil::instance().pgpAvailable())
 {
 }
-QString OpenPgpEncryptionProvider::id() const { return QStringLiteral("openpgp"); }
-QString OpenPgpEncryptionProvider::name() const { return tr("OpenPGP"); }
+QString OpenPgpEncryptionProvider::id() const { return ox_ ? QStringLiteral("openpgp-ox") : QStringLiteral("openpgp"); }
+QString OpenPgpEncryptionProvider::name() const { return ox_ ? tr("OpenPGP (OX)") : tr("OpenPGP"); }
 QIcon OpenPgpEncryptionProvider::icon() const { return QIcon(QStringLiteral(":/icons/openpgp.png")); }
-Provider::Capabilities OpenPgpEncryptionProvider::capabilities() const { return XmppStanza | TextBodyOnly | FullContent; }
+Provider::Capabilities OpenPgpEncryptionProvider::capabilities() const { return XmppStanza | (ox_ ? FullContent : TextBodyOnly); }
 QStringList OpenPgpEncryptionProvider::features() const
 {
-    return gpgAvailable_ && contacts_ ? QStringList { QString::fromLatin1(OxFeature) } : QStringList {};
+    return ox_ && gpgAvailable_ && contacts_ ? QStringList { QString::fromLatin1(OxFeature) } : QStringList {};
 }
 bool OpenPgpEncryptionProvider::fullContentAvailable(int account, const QString &peer) const
 {
-    return availability(account, peer) == Availability::Available && supportsOx(contacts_, account, peer)
+    return ox_ && availability(account, peer) == Availability::Available && supportsOx(contacts_, account, peer)
         && !keySelector(accountInfo_->getPgpKey(account)).isEmpty()
         && !keySelector(peerKey(accountInfo_, account, peer)).isEmpty();
 }
 QString OpenPgpEncryptionProvider::stanzaFingerprint(int, const QDomElement &stanza) const
 {
-    return fingerprint(stanza);
+    return ox_ ? fingerprint(stanza) : QString();
 }
 bool OpenPgpEncryptionProvider::canDecrypt(int, const QDomElement &stanza) const
 {
-    return !child(stanza, QLatin1String(EncryptedNamespace), QStringLiteral("x")).isNull()
-        || !child(stanza, QLatin1String(OxNamespace), QStringLiteral("openpgp")).isNull();
+    return ox_ ? !child(stanza, QLatin1String(OxNamespace), QStringLiteral("openpgp")).isNull()
+               : !child(stanza, QLatin1String(EncryptedNamespace), QStringLiteral("x")).isNull();
 }
 Provider::Availability OpenPgpEncryptionProvider::availability(int account, const QString &jid) const
 {
@@ -573,5 +589,5 @@ Provider::Session *OpenPgpEncryptionProvider::startSession(int account, const Co
 {
     if (accountInfo_->getId(account) == QLatin1String("-1"))
         return nullptr;
-    return new OpenPgpSession(accountInfo_, contacts_, account, context);
+    return new OpenPgpSession(accountInfo_, contacts_, account, context, ox_);
 }
