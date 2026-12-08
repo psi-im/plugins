@@ -5,6 +5,7 @@
 
 #include "htmlnormalizer.h"
 #include "otrmessaging.h"
+#include "otrrtt.h"
 
 #include <QByteArray>
 #include <QDomDocument>
@@ -33,6 +34,20 @@ int main()
                              .output(document, plainText);
     if (plainText != QStringLiteral("<b>literal</b> formatted") || escaped.text() != plainText)
         return 4;
+
+    auto rtt = document.createElementNS(QString::fromLatin1(psiotr::OtrRtt::Namespace), QStringLiteral("rtt"));
+    rtt.setAttribute(QStringLiteral("seq"), QStringLiteral("17"));
+    auto insertion = document.createElementNS(QString::fromLatin1(psiotr::OtrRtt::Namespace), QStringLiteral("t"));
+    insertion.appendChild(document.createTextNode(QStringLiteral("  ")));
+    rtt.appendChild(insertion);
+    const auto payload = psiotr::OtrRtt::encode(rtt);
+    const auto decoded = psiotr::OtrRtt::decode(payload, document);
+    if (payload.isEmpty() || decoded.isNull() || decoded.firstChildElement().text() != QStringLiteral("  "))
+        return 5;
+    if (!psiotr::OtrRtt::decode(psiotr::OtrRtt::prefix() + "<rtt xmlns='urn:xmpp:rtt:0'><body/></rtt>", document).isNull())
+        return 6;
+    if (!psiotr::OtrRtt::decode(payload + "<extra/>", document).isNull())
+        return 7;
 
     return 0;
 }
