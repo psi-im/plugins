@@ -221,7 +221,7 @@ QDomDocument parsePayload(const QByteArray &xml)
 {
     QXmlStreamReader reader(xml);
     QDomDocument doc;
-    QDomNode parent = doc;
+    QDomElement parent;
     while (!reader.atEnd()) {
         switch (reader.readNext()) {
         case QXmlStreamReader::DTD:
@@ -235,15 +235,21 @@ QDomDocument parsePayload(const QByteArray &xml)
                 else
                     e.setAttributeNS(a.namespaceUri().toString(), a.qualifiedName().toString(), a.value().toString());
             }
-            parent.appendChild(e);
+            if (parent.isNull()) {
+                if (!doc.documentElement().isNull())
+                    return {};
+                doc.appendChild(e);
+            } else {
+                parent.appendChild(e);
+            }
             parent = e;
             break;
         }
         case QXmlStreamReader::EndElement:
-            parent = parent.parentNode();
+            parent = parent.parentNode().toElement();
             break;
         case QXmlStreamReader::Characters:
-            if (parent.isElement())
+            if (!parent.isNull())
                 parent.appendChild(doc.createTextNode(reader.text().toString()));
             break;
         default:
@@ -487,10 +493,14 @@ private:
             [this, doc, message, from, to, assigned, context = QPointer<QObject>(context), completion = std::move(completion)]
             (bool ok, QByteArray plain, QString status) mutable {
                 const auto signer = ok ? verifiedSigner(status, assigned) : QString();
+                if (signer.isEmpty()) {
+                    completion(failure(Provider::Error::AuthenticationFailed, tr("OpenPGP signature verification failed")));
+                    return;
+                }
                 const auto payloadDoc = parsePayload(plain);
                 const auto payload = checkedPayload(payloadDoc, to);
-                if (signer.isEmpty() || payload.isNull() || !context) {
-                    completion(failure(Provider::Error::AuthenticationFailed, tr("OpenPGP signature or recipient verification failed")));
+                if (payload.isNull() || !context) {
+                    completion(failure(Provider::Error::AuthenticationFailed, tr("Invalid OpenPGP signcrypt payload or recipient")));
                     return;
                 }
                 const auto identity = fingerprint(message);
