@@ -110,7 +110,7 @@ QString fingerprint(const QDomElement &stanza)
     return bytes.isEmpty() ? QString() : QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 
-QString verifiedSigner(const QString &status, const QString &assignedKey)
+QString verifiedSigner(const QString &status)
 {
     QString signer;
     bool decrypted = false;
@@ -127,7 +127,7 @@ QString verifiedSigner(const QString &status, const QString &assignedKey)
             return {};
         else if (code == QLatin1String("VALIDSIG")) {
             const auto primary = fields.value(11).isEmpty() ? fields.value(2) : fields.value(11);
-            if (!signer.isEmpty() || !primary.endsWith(assignedKey, Qt::CaseInsensitive))
+            if (!signer.isEmpty() || (primary.size() != 40 && primary.size() != 64) || keySelector(primary).isEmpty())
                 return {};
             signer = primary;
         }
@@ -162,12 +162,18 @@ bool hasXmppUid(const QByteArray &listing, const QString &signer, const QString 
 {
     bool primary = false;
     bool matched = false;
+    bool uid = false;
+    int keys = 0;
     for (const auto &line : listing.split('\n')) {
         const auto fields = line.split(':');
         const auto type = fields.value(0);
         if (type == "pub") {
+            if (++keys != 1)
+                return false; // An ambiguous configured key ID is not a trust anchor.
+            const auto validity = fields.value(1);
+            if (validity == "r" || validity == "e" || validity == "d" || validity == "i")
+                return false;
             primary = true;
-            matched = false;
         } else if (type == "sub") {
             primary = false;
         } else if (type == "fpr" && primary) {
@@ -178,10 +184,10 @@ bool hasXmppUid(const QByteArray &listing, const QString &signer, const QString 
             if (validity == "r" || validity == "e" || validity == "d" || validity == "i")
                 continue;
             if (decodeColonField(fields.value(9)) == (QStringLiteral("xmpp:") + jid).toUtf8())
-                return true;
+                uid = true;
         }
     }
-    return false;
+    return keys == 1 && matched && uid;
 }
 
 QDomDocument signcrypt(const QDomElement &stanza, const QString &recipient)
@@ -266,7 +272,8 @@ QDomElement checkedPayload(const QDomDocument &doc, const QString &recipient)
     if (root.namespaceURI() != ns || root.localName() != QLatin1String("signcrypt"))
         return {};
     QDomElement payload;
-    bool addressed = false, time = false, padding = false;
+    bool addressed = false, padding = false;
+    QDateTime signedTime;
     for (auto e = root.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
         if (e.namespaceURI() != ns)
             return {};
@@ -275,9 +282,11 @@ QDomElement checkedPayload(const QDomDocument &doc, const QString &recipient)
             if (e.attribute(QStringLiteral("jid")) == recipient)
                 addressed = true;
         } else if (name == QLatin1String("time")) {
-            if (time || !QDateTime::fromString(e.attribute(QStringLiteral("stamp")), Qt::ISODate).isValid())
+            if (signedTime.isValid())
                 return {};
-            time = true;
+            signedTime = QDateTime::fromString(e.attribute(QStringLiteral("stamp")), Qt::ISODate);
+            if (!signedTime.isValid() || signedTime.timeSpec() == Qt::LocalTime)
+                return {};
         } else if (name == QLatin1String("rpad")) {
             if (padding)
                 return {};
@@ -290,7 +299,14 @@ QDomElement checkedPayload(const QDomDocument &doc, const QString &recipient)
             return {};
         }
     }
-    return addressed && time ? payload : QDomElement();
+    if (!addressed || !signedTime.isValid() || payload.isNull())
+        return {};
+    // Historic messages remain decryptable. A live draft, unlike a final
+    // body, must not be restored from an arbitrarily old signed packet.
+    if (!child(payload, QStringLiteral("urn:xmpp:rtt:0"), QStringLiteral("rtt")).isNull()
+        && qAbs(signedTime.secsTo(QDateTime::currentDateTimeUtc())) > 120)
+        return {};
+    return payload;
 }
 
 Provider::Result failure(Provider::Error error, const QString &message)
@@ -492,7 +508,7 @@ private:
         run({ "--no-tty", "--status-fd=2", "--decrypt" }, bytes, context,
             [this, doc, message, from, to, assigned, context = QPointer<QObject>(context), completion = std::move(completion)]
             (bool ok, QByteArray plain, QString status) mutable {
-                const auto signer = ok ? verifiedSigner(status, assigned) : QString();
+                const auto signer = ok ? verifiedSigner(status) : QString();
                 if (signer.isEmpty()) {
                     completion(failure(Provider::Error::AuthenticationFailed, tr("OpenPGP signature verification failed")));
                     return;
@@ -504,12 +520,12 @@ private:
                     return;
                 }
                 const auto identity = fingerprint(message);
-                run({ "--no-tty", "--with-colons", "--list-keys", QStringLiteral("0x") + signer }, {}, context,
+                run({ "--no-tty", "--with-colons", "--list-keys", keySelector(assigned) }, {}, context,
                     [doc, message, from, signer, payload, payloadDoc, identity,
                      completion = std::move(completion)](bool ok, QByteArray keys, QString) mutable {
                         Q_UNUSED(payloadDoc);
                         if (!ok || !hasXmppUid(keys, signer, from)) {
-                            completion(failure(Provider::Error::AuthenticationFailed, tr("The signing key has no matching XMPP user ID")));
+                            completion(failure(Provider::Error::AuthenticationFailed, tr("The signing key does not match the assigned OpenPGP key and XMPP user ID")));
                             return;
                         }
                         for (auto e = message.firstChildElement(); !e.isNull();) {
