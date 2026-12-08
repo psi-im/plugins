@@ -63,10 +63,15 @@ QString OtrMessaging::encryptMessage(const QString &account, const QString &cont
     return m_impl->encryptMessage(account, contact, message);
 }
 
-OtrMessageType OtrMessaging::decryptMessage(const QString &account, const QString &contact, const QString &message,
-                                            QString &decrypted)
+QString OtrMessaging::encryptRtt(const QString &account, const QString &contact, const QByteArray &payload)
 {
-    return m_impl->decryptMessage(account, contact, message, decrypted);
+    return m_impl->encryptRtt(account, contact, payload);
+}
+
+OtrMessageType OtrMessaging::decryptMessage(const QString &account, const QString &contact, const QString &message,
+                                            QString &decrypted, QByteArray *rtt)
+{
+    return m_impl->decryptMessage(account, contact, message, decrypted, rtt);
 }
 
 QList<Fingerprint> OtrMessaging::getFingerprints() { return m_impl->getFingerprints(); }

@@ -184,7 +184,9 @@ private:
      * XEP-0364 peers are always rendered as plaintext; legacy peers may expose
      * their authenticated OTR payload as normalized XHTML for compatibility.
      */
-    bool decryptMessageElement(int account, QDomElement &message, const QString &contact = QString());
+    bool decryptMessageElement(int account, QDomElement &message, const QString &contact = QString(),
+                               bool *fullContent = nullptr);
+    bool encryptRttElement(int account, QDomElement &message, const QString &contact);
 
     /**
      * Encrypts the message body for the exact OTR endpoint JID in place. On

@@ -24,8 +24,9 @@ public:
     ~OtrInternal();
 
     QString                encryptMessage(const QString &account, const QString &contact, const QString &message);
+    QString encryptRtt(const QString &account, const QString &contact, const QByteArray &payload);
     psiotr::OtrMessageType decryptMessage(const QString &account, const QString &contact, const QString &message,
-                                          QString &decrypted);
+                                          QString &decrypted, QByteArray *rtt = nullptr);
 
     QList<psiotr::Fingerprint> getFingerprints();
     void                       verifyFingerprint(const psiotr::Fingerprint &fingerprint, bool verified);

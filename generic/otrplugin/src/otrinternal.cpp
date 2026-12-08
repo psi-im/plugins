@@ -6,6 +6,7 @@
  */
 
 #include "otrinternal.h"
+#include "otrrtt.h"
 
 #include "qca-otr/ake.h"
 
@@ -313,9 +314,28 @@ QString OtrInternal::encryptMessage(const QString &account, const QString &conta
     return QString::fromUtf8(outgoing.messages.last());
 }
 
-psiotr::OtrMessageType OtrInternal::decryptMessage(const QString &account, const QString &contact,
-                                                   const QString &message, QString &decrypted)
+QString OtrInternal::encryptRtt(const QString &account, const QString &contact, const QByteArray &payload)
 {
+    auto *ctx = conversation(account, contact, false);
+    if (!ctx || payload.isEmpty() || payload.size() > 65535 || !payload.startsWith(psiotr::OtrRtt::prefix()))
+        return {};
+    const auto peer = activePeer(ctx);
+    QVector<QByteArray> wire;
+    // Never negotiate, queue, fragment or dispatch through a callback here.
+    // Psi must retain authorization of the one encrypted result.
+    if (!peer || !ctx->session->isEncrypted(peer)
+        || !ctx->session->sendMessage(peer, {}, { { psiotr::OtrRtt::TlvType, payload } }, &wire, 0,
+                                     QcaOtr::DataFlagIgnoreUnreadable)
+        || wire.size() != 1)
+        return {};
+    return QString::fromUtf8(wire.constFirst());
+}
+
+psiotr::OtrMessageType OtrInternal::decryptMessage(const QString &account, const QString &contact,
+                                                   const QString &message, QString &decrypted, QByteArray *rtt)
+{
+    if (rtt)
+        rtt->clear();
     Conversation *ctx = conversation(account, contact, true);
     if (!ctx)
         return psiotr::OTR_MESSAGETYPE_NONE;
@@ -332,8 +352,14 @@ psiotr::OtrMessageType OtrInternal::decryptMessage(const QString &account, const
         handleAuthenticated(ctx, result.peerInstance, wasSecure);
         return psiotr::OTR_MESSAGETYPE_IGNORE;
     case QcaOtr::SessionStatus::Message:
-        if (result.plaintext.isEmpty() && !result.tlvs.isEmpty())
+        if (result.plaintext.isEmpty() && !result.tlvs.isEmpty()) {
+            if (rtt) {
+                *rtt = psiotr::OtrRtt::payload(result.plaintext, result.tlvs);
+                if (!rtt->isEmpty())
+                    return psiotr::OTR_MESSAGETYPE_OTR;
+            }
             return psiotr::OTR_MESSAGETYPE_IGNORE;
+        }
         decrypted = QString::fromUtf8(result.plaintext);
         return psiotr::OTR_MESSAGETYPE_OTR;
     case QcaOtr::SessionStatus::Disconnected:

@@ -31,6 +31,7 @@
 #include "encryptionmethodaccessinghost.h"
 #include "encryptionmethodprovider.h"
 #include "htmlnormalizer.h"
+#include "otrrtt.h"
 #include "iconfactoryaccessinghost.h"
 #include "psiaccountcontrollinghost.h"
 #include "psiotrclosure.h"
@@ -103,6 +104,20 @@ namespace {
             return false; // OTR protects one text body. Extra application data cannot be encoded.
         }
         return true;
+    }
+
+    QDomElement standaloneRtt(const QDomElement &message)
+    {
+        if (message.attribute(QStringLiteral("type")) != QLatin1String("chat"))
+            return {};
+        QDomElement rtt;
+        for (auto child = message.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+            if (OtrRtt::isRtt(child) && rtt.isNull())
+                rtt = child;
+            else if (!isEnvelopeChild(child))
+                return {};
+        }
+        return rtt;
     }
 
     void keepEnvelope(QDomElement &message, const QDomElement &body)
@@ -230,8 +245,51 @@ public:
                 return;
             }
             const auto to = stanza.attribute(QStringLiteral("to"));
-            if (!isDirectMessage(stanza) || (to != contact_ && to != contact_.section(QLatin1Char('/'), 0, 0))
-                || !canEncryptBody(stanza)) {
+            if (!isDirectMessage(stanza) || (to != contact_ && to != contact_.section(QLatin1Char('/'), 0, 0))) {
+                completion(failed(Error::InvalidInput, tr("OTR requires a direct message for the selected endpoint")));
+                return;
+            }
+            if (operation.requireFullContent) {
+                if (!context || to != contact_ || !provider_->fullContentAvailable(account_, contact_)
+                    || standaloneRtt(stanza).isNull()) {
+                    completion(failed(Error::Unsupported, tr("OTR full-content delivery requires a compatible secure RTT peer")));
+                    return;
+                }
+                QDomDocument document;
+                auto message = document.importNode(stanza, true).toElement();
+                document.appendChild(message);
+                Result result;
+                if (provider_->plugin_->encryptRttElement(account_, message, contact_)) {
+                    result.success = true;
+                    result.stanza = message;
+                } else {
+                    result = failed(Error::CryptoError, tr("Could not encrypt the RTT packet with OTR"));
+                }
+                completion(std::move(result));
+                return;
+            }
+            // The adapter no longer performs the body fallback for providers
+            // advertising FullContent. Preserve its previous behavior for OTR's
+            // ordinary messages, but never discard a live RTT extension.
+            if (operation.options.value(QStringLiteral("bodyOnlyFallback")).toBool()) {
+                const auto body = messageBody(stanza);
+                if (body.isNull() || body.text().isEmpty()
+                    || !stanza.elementsByTagNameNS(QString::fromLatin1(OtrRtt::Namespace), QStringLiteral("rtt")).isEmpty()) {
+                    completion(failed(Error::InvalidInput, tr("Missing encrypted body fallback")));
+                    return;
+                }
+                QDomDocument document;
+                auto message = document.importNode(stanza, false).toElement();
+                document.appendChild(message);
+                message.appendChild(document.importNode(body, true));
+                for (auto child = stanza.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+                    if (child.namespaceURI() == QLatin1String("urn:xmpp:hints"))
+                        message.appendChild(document.importNode(child, true));
+                }
+                provider_->encrypt(account_, contact_, message, context, std::move(completion));
+                return;
+            }
+            if (!canEncryptBody(stanza)) {
                 completion(failed(Error::InvalidInput, tr("OTR can encrypt only a single direct message text body")));
                 return;
             }
@@ -266,7 +324,8 @@ public:
             QDomDocument document;
             auto         message = document.importNode(stanza, true).toElement();
             document.appendChild(message);
-            const bool decrypted = provider_->plugin_->decryptMessageElement(account_, message, contact);
+            const bool decrypted = provider_->plugin_->decryptMessageElement(account_, message, contact,
+                                                                              &result.metadata.fullContentAuthenticated);
             if (message.isNull()) {
                 result.success = result.metadata.protocolOnly = true;
             } else if (decrypted) {
@@ -322,11 +381,12 @@ public:
     {
         // XEP-0364 section 4.5 allows plaintext XEP-0184 delivery receipts;
         // OTR cannot protect standalone chat states or displayed markers.
-        return XmppStanza | TextBodyOnly | PlaintextDeliveryReceipts;
+        return XmppStanza | TextBodyOnly | PlaintextDeliveryReceipts | FullContent;
     }
     QStringList  features() const override
     {
-        return plugin_->otrEnabled() ? QStringList { QString::fromLatin1(OtrNamespace) } : QStringList {};
+        return plugin_->otrEnabled()
+            ? QStringList { QString::fromLatin1(OtrNamespace), QString::fromLatin1(OtrRtt::Feature) } : QStringList {};
     }
     UiCapabilities uiCapabilities() const override { return Settings; }
 
@@ -365,6 +425,17 @@ public:
         // tag (or not advertise at all), so lack of XEP-0378 caps is unknown,
         // not proof that OTR is unsupported.
         return Availability::Unknown;
+    }
+
+    bool fullContentAvailable(int account, const QString &endpointJid) const override
+    {
+        if (!plugin_->otrEnabled() || !endpointJid.contains(QLatin1Char('/')) || !plugin_->m_contactInfo
+            || !plugin_->m_accountInfo
+            || !plugin_->m_contactInfo->hasCaps(account, endpointJid, { QString::fromLatin1(OtrRtt::Feature) }))
+            return false;
+        const auto id = plugin_->m_accountInfo->getId(account);
+        return !id.isEmpty() && id != QLatin1String("-1")
+            && plugin_->m_otrConnection->getMessageState(id, endpointJid) == OTR_MESSAGESTATE_ENCRYPTED;
     }
 
     Session *startSession(int account, const Context &sessionContext) override
@@ -694,8 +765,11 @@ void PsiOtrPlugin::noteOtrEndpoint(const QString &account, const QString &contac
         m_encryptionHost->encryptionMethodStateChanged(m_encryptionProvider);
 }
 
-bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageElement, const QString &contactOverride)
+bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageElement, const QString &contactOverride,
+                                        bool *fullContent)
 {
+    if (fullContent)
+        *fullContent = false;
     if (!m_enabled || messageElement.isNull()
         || messageElement.attribute(QStringLiteral("type")) == QLatin1String("error")
         || messageElement.attribute(QStringLiteral("type")) == QLatin1String("groupchat")) {
@@ -720,8 +794,9 @@ bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageE
         markXep0364Peer(account, contact);
     const bool xep0364Peer = isXep0364Peer(accountIndex, contact);
 
-    QString              decrypted;
-    const OtrMessageType messageType = m_otrConnection->decryptMessage(account, contact, plainBody.text(), decrypted);
+    QString decrypted;
+    QByteArray rtt;
+    const OtrMessageType messageType = m_otrConnection->decryptMessage(account, contact, plainBody.text(), decrypted, &rtt);
 
     if (messageType == OTR_MESSAGETYPE_NONE)
         return false;
@@ -731,6 +806,27 @@ bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageE
     if (messageType == OTR_MESSAGETYPE_IGNORE) {
         messageElement = QDomElement();
         return false;
+    }
+
+    if (!rtt.isEmpty()) {
+        auto document = messageElement.ownerDocument();
+        const auto element = OtrRtt::decode(rtt, document);
+        if (!fullContent || element.isNull() || !contact.contains(QLatin1Char('/'))
+            || !messageElement.elementsByTagNameNS(QStringLiteral("urn:xmpp:delay"), QStringLiteral("delay")).isEmpty()
+            || !messageElement.elementsByTagNameNS(QStringLiteral("jabber:x:delay"), QStringLiteral("x")).isEmpty()) {
+            messageElement = {};
+            return false;
+        }
+        // Only the authenticated TLV is application content. In particular,
+        // never accept outer RTT or an outer plaintext body alongside it.
+        clearChildren(messageElement);
+        messageElement.setAttribute(QStringLiteral("type"), QStringLiteral("chat"));
+        messageElement.appendChild(element);
+        addOtrEme(messageElement);
+        addOtrProcessingHints(messageElement);
+        appendChildIfMissing(messageElement, QStringLiteral("urn:xmpp:hints"), QStringLiteral("no-store"));
+        *fullContent = true;
+        return true;
     }
 
     // OTR authenticates its text payload. Do not dispatch unrelated
@@ -765,6 +861,26 @@ bool PsiOtrPlugin::decryptMessageElement(int accountIndex, QDomElement &messageE
     // Keep the peer's original EME, if present, as wire evidence. The native
     // EncryptionManager already carries successful OTR decryption as metadata,
     // so do not synthesize an EME marker for legacy peers after decryption.
+    return true;
+}
+
+bool PsiOtrPlugin::encryptRttElement(int accountIndex, QDomElement &message, const QString &contact)
+{
+    if (!m_encryptionProvider || !m_encryptionProvider->fullContentAvailable(accountIndex, contact))
+        return false;
+    const auto payload = OtrRtt::encode(standaloneRtt(message));
+    if (payload.isEmpty())
+        return false;
+    const auto wire = m_otrConnection->encryptRtt(m_accountInfo->getId(accountIndex), contact, payload);
+    if (wire.isEmpty())
+        return false;
+    clearChildren(message);
+    auto body = message.ownerDocument().createElementNS(QStringLiteral("jabber:client"), QStringLiteral("body"));
+    body.appendChild(message.ownerDocument().createTextNode(wire));
+    message.appendChild(body);
+    addOtrEme(message);
+    addOtrProcessingHints(message);
+    appendChildIfMissing(message, QStringLiteral("urn:xmpp:hints"), QStringLiteral("no-store"));
     return true;
 }
 
@@ -1070,8 +1186,11 @@ void PsiOtrPlugin::stateChange(const QString &account, const QString &contact, O
 {
     if (change != OTR_STATECHANGE_GOINGSECURE)
         noteOtrEndpoint(account, contact);
-    if (m_encryptionProvider)
+    if (m_encryptionProvider) {
         m_encryptionProvider->sessionChanged(account, contact, change);
+        if (m_encryptionHost)
+            m_encryptionHost->encryptionMethodStateChanged(m_encryptionProvider);
+    }
 
     if (!m_onlineUsers.value(account).contains(contact))
         m_onlineUsers[account][contact] = new PsiOtrClosure(account, contact, m_otrConnection);

@@ -58,3 +58,20 @@ Timo Engel <timo-e@freenet.de>
 Psi developers can be contacted via XMPP conference:
 xmpp:psi-dev@conference.jabber.ru?join
 
+
+Encrypted RTT (Psi extension, experimental)
+-------------------------------------------
+Compatible Psi OTR peers advertise https://psi-im.org/protocol/otr-rtt/0
+for their concrete XMPP resource. Once an OTRv3 session is encrypted,
+a standalone XEP-0301 packet can be carried in an empty OTR Data Message
+using private TLV type 0x5053, with the UTF-8 feature URI and NUL prefix
+followed by the UTF-8 RTT XML. The value must fit the OTR 16-bit length.
+This is a private extension, not an assigned or standardized OTR TLV.
+Legacy peers never receive RTT TLVs from the sender. Ordinary encrypted
+text and OTR control messages keep their existing encoding. Incoming
+RTT is accepted only from authenticated, live Data Messages carrying a single
+RTT TLV (optional padding), never from delayed stanzas or outer XML.
+No AKE, plaintext fallback or asynchronous protocol send is initiated by
+an RTT encryption operation. FullContent here supports standalone RTT
+only; other full-content requests fail closed. This first implementation
+requires cross-client GUI validation before it is ready to merge.

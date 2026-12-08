@@ -312,6 +312,20 @@ void SessionTest::routesTlvsThroughChildSession()
     QCOMPARE(received.tlvs.size(), 1);
     QCOMPARE(received.tlvs.front().type, quint16(0x1234));
     QCOMPARE(received.tlvs.front().value, QByteArray::fromHex("00010200"));
+
+    const QByteArray draft = QByteArray("https://psi-im.org/protocol/otr-rtt/0") + '\0'
+        + "<rtt xmlns='urn:xmpp:rtt:0' event='new' seq='1'><t>private RTT</t></rtt>";
+    QVERIFY(bob.sendMessage(AliceInstance, {}, { { 0x5053, draft } }, &encrypted, 0,
+                            QcaOtr::DataFlagIgnoreUnreadable));
+    QCOMPARE(encrypted.size(), 1);
+    QVERIFY(!encrypted.front().contains("private RTT"));
+    const auto decoded = alice.processIncoming(encrypted.front());
+    QCOMPARE(decoded.status, QcaOtr::SessionStatus::Message);
+    QVERIFY(decoded.plaintext.isEmpty());
+    QCOMPARE(decoded.tlvs.size(), 1);
+    QCOMPARE(decoded.tlvs.front().value, draft);
+    const auto replay = alice.processIncoming(encrypted.front());
+    QVERIFY(replay.status != QcaOtr::SessionStatus::Message);
 }
 
 void SessionTest::rejectsOtherLocalInstance()

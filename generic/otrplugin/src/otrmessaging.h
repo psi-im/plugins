@@ -162,13 +162,14 @@ public:
 
     /** Processes an outgoing application message and returns transport text. */
     QString encryptMessage(const QString &account, const QString &contact, const QString &message);
+    QString encryptRtt(const QString &account, const QString &contact, const QByteArray &payload);
 
     /**
      * Processes an incoming transport message.
      * @param decrypted receives plaintext when OTR_MESSAGETYPE_OTR is returned.
      */
     OtrMessageType decryptMessage(const QString &account, const QString &contact, const QString &message,
-                                  QString &decrypted);
+                                  QString &decrypted, QByteArray *rtt = nullptr);
 
     /** Returns all peer fingerprints stored in the current OTR profile. */
     QList<Fingerprint> getFingerprints();
