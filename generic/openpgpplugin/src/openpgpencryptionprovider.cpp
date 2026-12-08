@@ -137,6 +137,27 @@ QString verifiedSigner(const QString &status, const QString &assignedKey)
 
 // GnuPG --with-colons escapes non-printable UID characters. XMPP UID is
 // required verbatim, not merely a matching email address or arbitrary substring.
+QByteArray decodeColonField(const QByteArray &field)
+{
+    QByteArray decoded;
+    decoded.reserve(field.size());
+    for (int i = 0; i < field.size(); ++i) {
+        if (field.at(i) != '\\') {
+            decoded.append(field.at(i));
+            continue;
+        }
+        if (i + 3 >= field.size() || field.at(i + 1) != 'x')
+            return {};
+        bool ok = false;
+        const auto byte = field.mid(i + 2, 2).toUInt(&ok, 16);
+        if (!ok)
+            return {};
+        decoded.append(char(byte));
+        i += 3;
+    }
+    return decoded;
+}
+
 bool hasXmppUid(const QByteArray &listing, const QString &signer, const QString &jid)
 {
     bool primary = false;
@@ -156,7 +177,7 @@ bool hasXmppUid(const QByteArray &listing, const QString &signer, const QString 
             const auto validity = fields.value(1);
             if (validity == "r" || validity == "e" || validity == "d" || validity == "i")
                 continue;
-            if (fields.value(9) == ("xmpp:" + jid).toUtf8())
+            if (decodeColonField(fields.value(9)) == (QStringLiteral("xmpp:") + jid).toUtf8())
                 return true;
         }
     }
@@ -417,6 +438,11 @@ private:
         for (auto e = stanza.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
             if (envelope(e))
                 message.appendChild(doc.importNode(e, true));
+        }
+        if (!child(stanza, QStringLiteral("jabber:client"), QStringLiteral("body")).isNull()) {
+            auto fallback = doc.createElementNS(QStringLiteral("jabber:client"), QStringLiteral("body"));
+            fallback.appendChild(doc.createTextNode(tr("This message is encrypted with OpenPGP.")));
+            message.appendChild(fallback);
         }
         const auto plain = signcrypt(stanza, bare(to)).toByteArray(-1);
         run({ "--no-tty", "--no-armor", "--always-trust", "--local-user", own, "--sign", "--encrypt",
