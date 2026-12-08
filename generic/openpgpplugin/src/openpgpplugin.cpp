@@ -70,7 +70,7 @@ bool OpenPgpPlugin::enable()
         qWarning("OpenPGP: encryption provider API is not available");
         return false;
     }
-    m_provider = new OpenPgpEncryptionProvider(m_accountInfo);
+    m_provider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo);
     if (!m_encryptionHost->registerEncryptionMethod(m_provider)) {
         delete m_provider;
         m_provider = nullptr;

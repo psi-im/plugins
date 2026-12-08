@@ -21,6 +21,7 @@
 #pragma once
 
 #include "accountinfoaccessor.h"
+#include "contactinfoaccessor.h"
 #include "encryptionmethodaccessor.h"
 #include "activetabaccessor.h"
 #include "applicationinfoaccessinghost.h"
@@ -46,11 +47,12 @@ class OpenPgpPlugin : public QObject,
                       public StanzaSender,
                       public ActiveTabAccessor,
                       public AccountInfoAccessor,
+                      public ContactInfoAccessor,
                       public EncryptionMethodAccessor {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.OpenPGP" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin PluginInfoProvider StanzaFilter PsiAccountController OptionAccessor StanzaSender
-                     ActiveTabAccessor AccountInfoAccessor EncryptionMethodAccessor)
+                     ActiveTabAccessor AccountInfoAccessor ContactInfoAccessor EncryptionMethodAccessor)
 
 public:
     OpenPgpPlugin();
@@ -94,6 +96,7 @@ public:
 
     // from AccountInfoAccessor
     void setAccountInfoAccessingHost(AccountInfoAccessingHost *host) override;
+    void setContactInfoAccessingHost(ContactInfoAccessingHost *host) override { m_contactInfo = host; }
 
 private slots:
     void actionActivated();
@@ -115,4 +118,5 @@ private:
     QMenu                     *m_menu          = nullptr;
     ActiveTabAccessingHost    *m_activeTab     = nullptr;
     AccountInfoAccessingHost  *m_accountInfo   = nullptr;
+    ContactInfoAccessingHost *m_contactInfo = nullptr;
 };
