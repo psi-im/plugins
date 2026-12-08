@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "openpgpencryptionprovider.h"
 #include "accountinfoaccessinghost.h"
+#include "contactinfoaccessinghost.h"
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QRandomGenerator>
+#include <QXmlStreamReader>
 #include "gpgprocess.h"
 #include "pgputil.h"
 
@@ -18,6 +23,8 @@ Q_LOGGING_CATEGORY(openPgpLog, "psi.openpgp.provider", QtWarningMsg)
 using Provider = EncryptionMethodProvider;
 constexpr auto EncryptedNamespace = "jabber:x:encrypted";
 constexpr auto EmeNamespace = "urn:xmpp:eme:0";
+constexpr auto OxNamespace = "urn:xmpp:openpgp:0";
+constexpr auto OxFeature = "urn:xmpp:openpgp:im:0";
 
 QString bare(const QString &jid) { return jid.section(QLatin1Char('/'), 0, 0); }
 
@@ -76,6 +83,232 @@ bool encryptable(const QDomElement &message, const QDomElement &body)
     return true;
 }
 
+
+bool supportsOx(ContactInfoAccessingHost *contacts, int account, const QString &peer)
+{
+    return contacts && peer.contains(QLatin1Char('/'))
+        && contacts->hasCaps(account, peer, { QString::fromLatin1(OxFeature) });
+}
+
+QString keySelector(const QString &key)
+{
+    // Never allow a short key ID or an arbitrary GnuPG search expression.
+    if (key.size() != 16 && key.size() != 40 && key.size() != 64)
+        return {};
+    for (const auto ch : key) {
+        const auto c = ch.toLatin1();
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')))
+            return {};
+    }
+    return QStringLiteral("0x") + key;
+}
+
+QString fingerprint(const QDomElement &stanza)
+{
+    const auto ox = child(stanza, QLatin1String(OxNamespace), QStringLiteral("openpgp"));
+    const auto bytes = QByteArray::fromBase64(ox.text().toLatin1());
+    return bytes.isEmpty() ? QString() : QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
+QString verifiedSigner(const QString &status)
+{
+    QString signer;
+    bool decrypted = false;
+    for (const auto &line : status.split(QLatin1Char('\n'))) {
+        if (!line.startsWith(QLatin1String("[GNUPG:] ")))
+            continue;
+        const auto fields = line.split(QLatin1Char(' '));
+        const auto code = fields.value(1);
+        if (code == QLatin1String("DECRYPTION_OKAY"))
+            decrypted = true;
+        else if (code == QLatin1String("BADSIG") || code == QLatin1String("ERRSIG")
+                 || code == QLatin1String("EXPSIG") || code == QLatin1String("EXPKEYSIG")
+                 || code == QLatin1String("REVKEYSIG") || code == QLatin1String("BADMDC"))
+            return {};
+        else if (code == QLatin1String("VALIDSIG")) {
+            const auto primary = fields.value(11).isEmpty() ? fields.value(2) : fields.value(11);
+            if (!signer.isEmpty() || (primary.size() != 40 && primary.size() != 64) || keySelector(primary).isEmpty())
+                return {};
+            signer = primary;
+        }
+    }
+    return decrypted ? signer : QString();
+}
+
+// GnuPG --with-colons escapes non-printable UID characters. XMPP UID is
+// required verbatim, not merely a matching email address or arbitrary substring.
+QByteArray decodeColonField(const QByteArray &field)
+{
+    QByteArray decoded;
+    decoded.reserve(field.size());
+    for (int i = 0; i < field.size(); ++i) {
+        if (field.at(i) != '\\') {
+            decoded.append(field.at(i));
+            continue;
+        }
+        if (i + 3 >= field.size() || field.at(i + 1) != 'x')
+            return {};
+        bool ok = false;
+        const auto byte = field.mid(i + 2, 2).toUInt(&ok, 16);
+        if (!ok)
+            return {};
+        decoded.append(char(byte));
+        i += 3;
+    }
+    return decoded;
+}
+
+bool hasXmppUid(const QByteArray &listing, const QString &signer, const QString &jid)
+{
+    bool primary = false;
+    bool matched = false;
+    bool uid = false;
+    int keys = 0;
+    for (const auto &line : listing.split('\n')) {
+        const auto fields = line.split(':');
+        const auto type = fields.value(0);
+        if (type == "pub") {
+            if (++keys != 1)
+                return false; // An ambiguous configured key ID is not a trust anchor.
+            const auto validity = fields.value(1);
+            if (validity == "r" || validity == "e" || validity == "d" || validity == "i")
+                return false;
+            primary = true;
+        } else if (type == "sub") {
+            primary = false;
+        } else if (type == "fpr" && primary) {
+            matched = QString::fromLatin1(fields.value(9)).compare(signer, Qt::CaseInsensitive) == 0;
+            primary = false;
+        } else if (type == "uid" && matched) {
+            const auto validity = fields.value(1);
+            if (validity == "r" || validity == "e" || validity == "d" || validity == "i")
+                continue;
+            if (decodeColonField(fields.value(9)) == (QStringLiteral("xmpp:") + jid).toUtf8())
+                uid = true;
+        }
+    }
+    return keys == 1 && matched && uid;
+}
+
+QDomDocument signcrypt(const QDomElement &stanza, const QString &recipient)
+{
+    QDomDocument doc;
+    const auto ns = QLatin1String(OxNamespace);
+    auto root = doc.createElementNS(ns, QStringLiteral("signcrypt"));
+    doc.appendChild(root);
+    auto to = doc.createElementNS(ns, QStringLiteral("to"));
+    to.setAttribute(QStringLiteral("jid"), recipient);
+    root.appendChild(to);
+    auto time = doc.createElementNS(ns, QStringLiteral("time"));
+    time.setAttribute(QStringLiteral("stamp"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    root.appendChild(time);
+    auto padding = doc.createElementNS(ns, QStringLiteral("rpad"));
+    QByteArray random(QRandomGenerator::system()->bounded(16, 65), '\0');
+    for (auto &byte : random)
+        byte = char(QRandomGenerator::system()->bounded(256));
+    padding.appendChild(doc.createTextNode(QString::fromLatin1(random.toBase64())));
+    root.appendChild(padding);
+    auto payload = doc.createElementNS(ns, QStringLiteral("payload"));
+    root.appendChild(payload);
+    for (auto e = stanza.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+        if (envelope(e))
+            continue;
+        auto copy = doc.importNode(e, true).toElement();
+        if (copy.namespaceURI().isEmpty() && (copy.tagName() == "body" || copy.tagName() == "subject" || copy.tagName() == "thread"))
+            copy.setAttribute(QStringLiteral("xmlns"), QStringLiteral("jabber:client"));
+        payload.appendChild(copy);
+    }
+    return doc;
+}
+
+// Preserve whitespace-only RTT insertions on Qt5 too. Reject DTDs, entity
+// declarations and additional roots before accepting authenticated XML.
+QDomDocument parsePayload(const QByteArray &xml)
+{
+    QXmlStreamReader reader(xml);
+    QDomDocument doc;
+    QDomElement parent;
+    while (!reader.atEnd()) {
+        switch (reader.readNext()) {
+        case QXmlStreamReader::DTD:
+        case QXmlStreamReader::EntityReference:
+            return {};
+        case QXmlStreamReader::StartElement: {
+            auto e = doc.createElementNS(reader.namespaceUri().toString(), reader.qualifiedName().toString());
+            for (const auto &a : reader.attributes()) {
+                if (a.namespaceUri().isEmpty())
+                    e.setAttribute(a.qualifiedName().toString(), a.value().toString());
+                else
+                    e.setAttributeNS(a.namespaceUri().toString(), a.qualifiedName().toString(), a.value().toString());
+            }
+            if (parent.isNull()) {
+                if (!doc.documentElement().isNull())
+                    return {};
+                doc.appendChild(e);
+            } else {
+                parent.appendChild(e);
+            }
+            parent = e;
+            break;
+        }
+        case QXmlStreamReader::EndElement:
+            parent = parent.parentNode().toElement();
+            break;
+        case QXmlStreamReader::Characters:
+            if (!parent.isNull())
+                parent.appendChild(doc.createTextNode(reader.text().toString()));
+            break;
+        default:
+            break;
+        }
+    }
+    return reader.hasError() ? QDomDocument() : doc;
+}
+
+QDomElement checkedPayload(const QDomDocument &doc, const QString &recipient)
+{
+    const auto root = doc.documentElement();
+    const auto ns = QLatin1String(OxNamespace);
+    if (root.namespaceURI() != ns || root.localName() != QLatin1String("signcrypt"))
+        return {};
+    QDomElement payload;
+    bool addressed = false, padding = false;
+    QDateTime signedTime;
+    for (auto e = root.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+        if (e.namespaceURI() != ns)
+            return {};
+        const auto name = e.localName();
+        if (name == QLatin1String("to")) {
+            if (e.attribute(QStringLiteral("jid")) == recipient)
+                addressed = true;
+        } else if (name == QLatin1String("time")) {
+            if (signedTime.isValid())
+                return {};
+            signedTime = QDateTime::fromString(e.attribute(QStringLiteral("stamp")), Qt::ISODate);
+            if (!signedTime.isValid() || signedTime.timeSpec() == Qt::LocalTime)
+                return {};
+        } else if (name == QLatin1String("rpad")) {
+            if (padding)
+                return {};
+            padding = true;
+        } else if (name == QLatin1String("payload")) {
+            if (!payload.isNull())
+                return {};
+            payload = e;
+        } else {
+            return {};
+        }
+    }
+    if (!addressed || !signedTime.isValid() || payload.isNull())
+        return {};
+    // Historic messages remain decryptable. A live draft, unlike a final
+    // body, must not be restored from an arbitrarily old signed packet.
+    if (!child(payload, QStringLiteral("urn:xmpp:rtt:0"), QStringLiteral("rtt")).isNull()
+        && qAbs(signedTime.secsTo(QDateTime::currentDateTimeUtc())) > 120)
+        return {};
+    return payload;
+}
+
 Provider::Result failure(Provider::Error error, const QString &message)
 {
     Provider::Result result;
@@ -88,8 +321,8 @@ QString tr(const char *message) { return QCoreApplication::translate("OpenPgpEnc
 
 class OpenPgpSession final : public QObject, public Provider::Session {
 public:
-    OpenPgpSession(AccountInfoAccessingHost *host, int account, const Provider::Context &session) :
-        host_(host), account_(account), recipients_(session.recipients) {}
+    OpenPgpSession(AccountInfoAccessingHost *host, ContactInfoAccessingHost *contacts, int account, const Provider::Context &session, bool ox) :
+        host_(host), contacts_(contacts), account_(account), recipients_(session.recipients), ox_(ox) {}
 
     ~OpenPgpSession() override
     {
@@ -102,6 +335,14 @@ public:
     void encryptStanza(const QDomElement &stanza, const Provider::Context &operation, QObject *context,
                        Provider::Completion completion) override
     {
+        if (ox_) {
+            encryptOx(stanza, operation, context, std::move(completion));
+            return;
+        }
+        if (operation.requireFullContent) {
+            completion(failure(Provider::Error::Unsupported, tr("Legacy OpenPGP protects only the body")));
+            return;
+        }
         const auto body = child(stanza, QStringLiteral("jabber:client"), QStringLiteral("body"));
         if (!context || host_->getPgpKey(account_).isEmpty() || !directMessage(stanza) || operation.recipients.size() != 1 || recipients_.size() != 1
             || bare(operation.recipients.first()) != bare(recipients_.first())
@@ -155,6 +396,10 @@ public:
     void decryptStanza(const QDomElement &stanza, const Provider::Context &, QObject *context,
                        Provider::Completion completion) override
     {
+        if (ox_) {
+            decryptOx(stanza, context, std::move(completion));
+            return;
+        }
         const auto encrypted = child(stanza, QLatin1String(EncryptedNamespace), QStringLiteral("x"));
         if (!context || !directMessage(stanza) || encrypted.isNull() || encrypted.text().isEmpty()) {
             completion(failure(Provider::Error::InvalidInput, tr("Invalid OpenPGP message")));
@@ -193,6 +438,127 @@ public:
     }
 
 private:
+    void encryptOx(const QDomElement &stanza, const Provider::Context &operation, QObject *context,
+                   Provider::Completion completion)
+    {
+        const auto to = stanza.attribute(QStringLiteral("to"));
+        if (!context || !directMessage(stanza) || recipients_.size() != 1 || operation.recipients.size() != 1
+            || bare(to) != bare(recipients_.first()) || bare(to) != bare(operation.recipients.first())
+            || (operation.requireFullContent && !supportsOx(contacts_, account_, recipients_.first()))) {
+            completion(failure(Provider::Error::Unsupported, tr("The peer does not support full-content OpenPGP")));
+            return;
+        }
+        const auto own = keySelector(host_->getPgpKey(account_));
+        const auto remote = keySelector(peerKey(host_, account_, recipients_.first()));
+        if (own.isEmpty() || remote.isEmpty()) {
+            completion(failure(Provider::Error::UntrustedIdentity, tr("Assign OpenPGP keys before sharing encrypted content")));
+            return;
+        }
+        QDomDocument doc;
+        auto message = doc.importNode(stanza, false).toElement();
+        doc.appendChild(message);
+        for (auto e = stanza.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+            if (envelope(e))
+                message.appendChild(doc.importNode(e, true));
+        }
+        if (!child(stanza, QStringLiteral("jabber:client"), QStringLiteral("body")).isNull()) {
+            auto fallback = doc.createElementNS(QStringLiteral("jabber:client"), QStringLiteral("body"));
+            fallback.appendChild(doc.createTextNode(tr("This message is encrypted with OpenPGP.")));
+            message.appendChild(fallback);
+        }
+        const auto plain = signcrypt(stanza, bare(to)).toByteArray(-1);
+        run({ "--no-tty", "--no-armor", "--always-trust", "--local-user", own, "--sign", "--encrypt",
+              "--recipient", remote, "--recipient", own }, plain, context,
+            [doc, message, completion = std::move(completion)](bool ok, QByteArray bytes, QString error) mutable {
+                if (!ok || bytes.isEmpty()) {
+                    completion(failure(Provider::Error::CryptoError, error.isEmpty() ? tr("OpenPGP signing and encryption failed") : error));
+                    return;
+                }
+                auto ox = doc.createElementNS(QLatin1String(OxNamespace), QStringLiteral("openpgp"));
+                ox.appendChild(doc.createTextNode(QString::fromLatin1(bytes.toBase64())));
+                message.appendChild(ox);
+                auto eme = doc.createElementNS(QLatin1String(EmeNamespace), QStringLiteral("encryption"));
+                eme.setAttribute(QStringLiteral("namespace"), QLatin1String(OxNamespace));
+                message.appendChild(eme);
+                Provider::Result result;
+                result.success = true;
+                result.stanza = message;
+                result.metadata.ciphertextFingerprint = fingerprint(message);
+                qCDebug(openPgpLog) << "encrypted full content through provider";
+                completion(std::move(result));
+            });
+    }
+
+    void decryptOx(const QDomElement &stanza, QObject *context, Provider::Completion completion)
+    {
+        const auto from = bare(stanza.attribute(QStringLiteral("from")));
+        const auto to = bare(stanza.attribute(QStringLiteral("to")));
+        const auto own = bare(host_->getJid(account_));
+        const auto assigned = from == own ? host_->getPgpKey(account_) : peerKey(host_, account_, from);
+        const auto ox = child(stanza, QLatin1String(OxNamespace), QStringLiteral("openpgp"));
+        const auto bytes = QByteArray::fromBase64(ox.text().toLatin1());
+        if (!context || !directMessage(stanza) || from.isEmpty() || to.isEmpty()
+            || (from != own && to != own) || keySelector(assigned).isEmpty() || bytes.isEmpty()) {
+            completion(failure(Provider::Error::InvalidInput, tr("Invalid signed OpenPGP message")));
+            return;
+        }
+        QDomDocument doc;
+        auto message = doc.importNode(stanza, true).toElement();
+        doc.appendChild(message);
+        run({ "--no-tty", "--status-fd=2", "--decrypt" }, bytes, context,
+            [this, doc, message, from, to, assigned, context = QPointer<QObject>(context), completion = std::move(completion)]
+            (bool ok, QByteArray plain, QString status) mutable {
+                const auto signer = ok ? verifiedSigner(status) : QString();
+                if (signer.isEmpty()) {
+                    completion(failure(Provider::Error::AuthenticationFailed, tr("OpenPGP signature verification failed")));
+                    return;
+                }
+                const auto payloadDoc = parsePayload(plain);
+                const auto payload = checkedPayload(payloadDoc, to);
+                if (payload.isNull() || !context) {
+                    completion(failure(Provider::Error::AuthenticationFailed, tr("Invalid OpenPGP signcrypt payload or recipient")));
+                    return;
+                }
+                const auto identity = fingerprint(message);
+                run({ "--no-tty", "--with-colons", "--list-keys", keySelector(assigned) }, {}, context,
+                    [doc, message, from, signer, payload, payloadDoc, identity,
+                     completion = std::move(completion)](bool ok, QByteArray keys, QString) mutable {
+                        Q_UNUSED(payloadDoc);
+                        if (!ok || !hasXmppUid(keys, signer, from)) {
+                            completion(failure(Provider::Error::AuthenticationFailed, tr("The signing key does not match the assigned OpenPGP key and XMPP user ID")));
+                            return;
+                        }
+                        for (auto e = message.firstChildElement(); !e.isNull();) {
+                            const auto next = e.nextSiblingElement();
+                            if (!envelope(e))
+                                message.removeChild(e);
+                            e = next;
+                        }
+                        for (auto e = payload.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+                            auto restored = doc.importNode(e, true).toElement();
+                            if (e.namespaceURI() == QLatin1String("jabber:server")) {
+                                restored = doc.createElementNS(QStringLiteral("jabber:client"), e.localName());
+                                const auto attrs = e.attributes();
+                                for (int i = 0; i < attrs.size(); ++i)
+                                    restored.setAttributeNodeNS(doc.importNode(attrs.item(i), true).toAttr());
+                                for (auto n = e.firstChild(); !n.isNull(); n = n.nextSibling())
+                                    restored.appendChild(doc.importNode(n, true));
+                            }
+                            message.appendChild(restored);
+                        }
+                        Provider::Result result;
+                        result.success = true;
+                        result.stanza = message;
+                        result.metadata.sender = from;
+                        result.metadata.senderKey = QByteArray::fromHex(signer.toLatin1());
+                        result.metadata.fullContentAuthenticated = true;
+                        result.metadata.ciphertextFingerprint = identity;
+                        qCDebug(openPgpLog) << "decrypted full content through provider";
+                        completion(std::move(result));
+                    });
+            });
+    }
+
     using Done = std::function<void(bool, QByteArray, QString)>;
     void run(const QStringList &args, const QByteArray &input, QObject *context, Done done)
     {
@@ -231,24 +597,39 @@ private:
     }
 
     AccountInfoAccessingHost *host_;
+    ContactInfoAccessingHost *contacts_;
     int account_;
     QStringList recipients_;
+    bool ox_;
 };
 } // namespace
 
-OpenPgpEncryptionProvider::OpenPgpEncryptionProvider(AccountInfoAccessingHost *accountInfo) :
-    accountInfo_(accountInfo), gpgAvailable_(PGPUtil::instance().pgpAvailable())
+OpenPgpEncryptionProvider::OpenPgpEncryptionProvider(AccountInfoAccessingHost *accountInfo, ContactInfoAccessingHost *contacts, bool ox) :
+    accountInfo_(accountInfo), contacts_(contacts), ox_(ox), gpgAvailable_(PGPUtil::instance().pgpAvailable())
 {
 }
-QString OpenPgpEncryptionProvider::id() const { return QStringLiteral("openpgp"); }
-QString OpenPgpEncryptionProvider::name() const { return tr("OpenPGP"); }
+QString OpenPgpEncryptionProvider::id() const { return ox_ ? QStringLiteral("openpgp-ox") : QStringLiteral("openpgp"); }
+QString OpenPgpEncryptionProvider::name() const { return ox_ ? tr("OpenPGP (OX)") : tr("OpenPGP"); }
 QIcon OpenPgpEncryptionProvider::icon() const { return QIcon(QStringLiteral(":/icons/openpgp.png")); }
-Provider::Capabilities OpenPgpEncryptionProvider::capabilities() const { return XmppStanza | TextBodyOnly; }
-// XEP-0027 has no disco feature negotiation.
-QStringList OpenPgpEncryptionProvider::features() const { return {}; }
+Provider::Capabilities OpenPgpEncryptionProvider::capabilities() const { return XmppStanza | (ox_ ? FullContent : TextBodyOnly); }
+QStringList OpenPgpEncryptionProvider::features() const
+{
+    return ox_ && gpgAvailable_ && contacts_ ? QStringList { QString::fromLatin1(OxFeature) } : QStringList {};
+}
+bool OpenPgpEncryptionProvider::fullContentAvailable(int account, const QString &peer) const
+{
+    return ox_ && availability(account, peer) == Availability::Available && supportsOx(contacts_, account, peer)
+        && !keySelector(accountInfo_->getPgpKey(account)).isEmpty()
+        && !keySelector(peerKey(accountInfo_, account, peer)).isEmpty();
+}
+QString OpenPgpEncryptionProvider::stanzaFingerprint(int, const QDomElement &stanza) const
+{
+    return ox_ ? fingerprint(stanza) : QString();
+}
 bool OpenPgpEncryptionProvider::canDecrypt(int, const QDomElement &stanza) const
 {
-    return !child(stanza, QLatin1String(EncryptedNamespace), QStringLiteral("x")).isNull();
+    return ox_ ? !child(stanza, QLatin1String(OxNamespace), QStringLiteral("openpgp")).isNull()
+               : !child(stanza, QLatin1String(EncryptedNamespace), QStringLiteral("x")).isNull();
 }
 Provider::Availability OpenPgpEncryptionProvider::availability(int account, const QString &jid) const
 {
@@ -260,5 +641,5 @@ Provider::Session *OpenPgpEncryptionProvider::startSession(int account, const Co
 {
     if (accountInfo_->getId(account) == QLatin1String("-1"))
         return nullptr;
-    return new OpenPgpSession(accountInfo_, account, context);
+    return new OpenPgpSession(accountInfo_, contacts_, account, context, ox_);
 }

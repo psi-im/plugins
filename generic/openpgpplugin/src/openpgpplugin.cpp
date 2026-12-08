@@ -70,11 +70,18 @@ bool OpenPgpPlugin::enable()
         qWarning("OpenPGP: encryption provider API is not available");
         return false;
     }
-    m_provider = new OpenPgpEncryptionProvider(m_accountInfo);
+    m_provider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo);
     if (!m_encryptionHost->registerEncryptionMethod(m_provider)) {
         delete m_provider;
         m_provider = nullptr;
         qWarning("OpenPGP: could not register encryption method");
+        return false;
+    }
+    m_oxProvider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo, true);
+    if (!m_encryptionHost->registerEncryptionMethod(m_oxProvider)) {
+        delete m_oxProvider;
+        m_oxProvider = nullptr;
+        disable();
         return false;
     }
     return true;
@@ -82,6 +89,11 @@ bool OpenPgpPlugin::enable()
 
 bool OpenPgpPlugin::disable()
 {
+    if (m_oxProvider) {
+        m_encryptionHost->unregisterEncryptionMethod(m_oxProvider);
+        delete m_oxProvider;
+        m_oxProvider = nullptr;
+    }
     if (m_provider) {
         m_encryptionHost->unregisterEncryptionMethod(m_provider);
         delete m_provider;
