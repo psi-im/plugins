@@ -38,6 +38,7 @@
 #include "stanzasender.h"
 #include "stanzasendinghost.h"
 
+#include "challengeanswer.h"
 #include "deferredstanzasender.h"
 #include "model.h"
 #include "ui_options.h"
@@ -544,7 +545,7 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
             QDomElement Body = stanza.firstChildElement("body");
             if (!Body.isNull()) {
                 QString BodyText = Body.text();
-                if (BodyText == Answer) {
+                if (StopSpamChallenge::matches(BodyText, Answer)) {
                     Unblocked += valF + "\n";
                     psiOptions->setPluginOption(constUnblocked, QVariant(Unblocked));
                     psiOptions->setPluginOption(constLastUnblock, QVariant(QDate::currentDate().toString("yyyyMMdd")));
@@ -883,7 +884,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
         }
 
         QString BodyText = Body.text();
-        if (BodyText == Answer) {
+        if (StopSpamChallenge::matches(BodyText, Answer)) {
             Unblocked += valF + "\n";
             QVariant vUnblocked(Unblocked);
             psiOptions->setPluginOption(constUnblocked, vUnblocked);
