@@ -186,3 +186,8 @@ jobs:
         run: |
           cmake --build build --target stopspam_answer_test
           build/psi/stopspam_answer_test
+
+      - name: Test OpenPGP RTT replay window
+        run: |
+          cmake --build build --target ox_rtt_replay_test
+          build/psi/ox_rtt_replay_test

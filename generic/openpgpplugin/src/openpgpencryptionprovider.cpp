@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "openpgpencryptionprovider.h"
+#include "oxrttreplaycache.h"
 #include "accountinfoaccessinghost.h"
 #include "contactinfoaccessinghost.h"
 #include <QCryptographicHash>
@@ -321,8 +322,10 @@ QString tr(const char *message) { return QCoreApplication::translate("OpenPgpEnc
 
 class OpenPgpSession final : public QObject, public Provider::Session {
 public:
-    OpenPgpSession(AccountInfoAccessingHost *host, ContactInfoAccessingHost *contacts, int account, const Provider::Context &session, bool ox) :
-        host_(host), contacts_(contacts), account_(account), recipients_(session.recipients), ox_(ox) {}
+    OpenPgpSession(AccountInfoAccessingHost *host, ContactInfoAccessingHost *contacts, int account,
+                   const Provider::Context &session, bool ox, std::shared_ptr<OxRttReplayCache> replayCache) :
+        host_(host), contacts_(contacts), account_(account), recipients_(session.recipients), ox_(ox),
+        replayCache_(std::move(replayCache)) {}
 
     ~OpenPgpSession() override
     {
@@ -393,11 +396,11 @@ public:
             });
     }
 
-    void decryptStanza(const QDomElement &stanza, const Provider::Context &, QObject *context,
+    void decryptStanza(const QDomElement &stanza, const Provider::Context &operation, QObject *context,
                        Provider::Completion completion) override
     {
         if (ox_) {
-            decryptOx(stanza, context, std::move(completion));
+            decryptOx(stanza, operation, context, std::move(completion));
             return;
         }
         const auto encrypted = child(stanza, QLatin1String(EncryptedNamespace), QStringLiteral("x"));
@@ -489,7 +492,8 @@ private:
             });
     }
 
-    void decryptOx(const QDomElement &stanza, QObject *context, Provider::Completion completion)
+    void decryptOx(const QDomElement &stanza, const Provider::Context &operation, QObject *context,
+                   Provider::Completion completion)
     {
         const auto from = bare(stanza.attribute(QStringLiteral("from")));
         const auto to = bare(stanza.attribute(QStringLiteral("to")));
@@ -505,8 +509,13 @@ private:
         QDomDocument doc;
         auto message = doc.importNode(stanza, true).toElement();
         doc.appendChild(message);
+        const bool historic = operation.options.value(QStringLiteral("archiveReplay")).toBool()
+            || operation.options.value(QStringLiteral("forwardedCarbon")).toBool()
+            || !stanza.elementsByTagNameNS(QStringLiteral("urn:xmpp:delay"), QStringLiteral("delay")).isEmpty()
+            || !stanza.elementsByTagNameNS(QStringLiteral("jabber:x:delay"), QStringLiteral("x")).isEmpty();
         run({ "--no-tty", "--status-fd=2", "--decrypt" }, bytes, context,
-            [this, doc, message, from, to, assigned, context = QPointer<QObject>(context), completion = std::move(completion)]
+            [this, doc, message, from, to, own, assigned, historic,
+             context = QPointer<QObject>(context), completion = std::move(completion)]
             (bool ok, QByteArray plain, QString status) mutable {
                 const auto signer = ok ? verifiedSigner(status) : QString();
                 if (signer.isEmpty()) {
@@ -520,14 +529,32 @@ private:
                     return;
                 }
                 const auto identity = fingerprint(message);
+                // Hash the authenticated cleartext, not the mutable outer stanza
+                // or ciphertext, which can be rewrapped without changing the signature.
+                const auto rtt = child(payload, QStringLiteral("urn:xmpp:rtt:0"), QStringLiteral("rtt"));
+                QByteArray replayKey;
+                if (!rtt.isNull() && !historic) {
+                    QCryptographicHash hash(QCryptographicHash::Sha256);
+                    hash.addData(own.toUtf8());
+                    hash.addData(QByteArray(1, '\0'));
+                    hash.addData(from.toUtf8());
+                    hash.addData(QByteArray(1, '\0'));
+                    hash.addData(signer.toLatin1());
+                    hash.addData(QByteArray(1, '\0'));
+                    hash.addData(plain);
+                    replayKey = hash.result();
+                }
                 run({ "--no-tty", "--with-colons", "--list-keys", keySelector(assigned) }, {}, context,
-                    [doc, message, from, signer, payload, payloadDoc, identity,
+                    [doc, message, from, signer, payload, payloadDoc, identity, historic, replayKey,
+                     cache = replayCache_,
                      completion = std::move(completion)](bool ok, QByteArray keys, QString) mutable {
                         Q_UNUSED(payloadDoc);
                         if (!ok || !hasXmppUid(keys, signer, from)) {
                             completion(failure(Provider::Error::AuthenticationFailed, tr("The signing key does not match the assigned OpenPGP key and XMPP user ID")));
                             return;
                         }
+                        const bool suppressRtt = historic || (!replayKey.isEmpty() && !cache->accept(replayKey));
+                        bool restoredContent = false;
                         for (auto e = message.firstChildElement(); !e.isNull();) {
                             const auto next = e.nextSiblingElement();
                             if (!envelope(e))
@@ -535,6 +562,12 @@ private:
                             e = next;
                         }
                         for (auto e = payload.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+                            if (suppressRtt && e.namespaceURI() == QLatin1String("urn:xmpp:rtt:0")
+                                && e.localName() == QLatin1String("rtt")) {
+                                qCDebug(openPgpLog) << "suppressed replayed or non-live OpenPGP RTT";
+                                continue;
+                            }
+                            restoredContent = true;
                             auto restored = doc.importNode(e, true).toElement();
                             if (e.namespaceURI() == QLatin1String("jabber:server")) {
                                 restored = doc.createElementNS(QStringLiteral("jabber:client"), e.localName());
@@ -548,7 +581,10 @@ private:
                         }
                         Provider::Result result;
                         result.success = true;
-                        result.stanza = message;
+                        if (restoredContent || !suppressRtt)
+                            result.stanza = message;
+                        else
+                            result.metadata.protocolOnly = true;
                         result.metadata.sender = from;
                         result.metadata.senderKey = QByteArray::fromHex(signer.toLatin1());
                         result.metadata.fullContentAuthenticated = true;
@@ -601,11 +637,13 @@ private:
     int account_;
     QStringList recipients_;
     bool ox_;
+    std::shared_ptr<OxRttReplayCache> replayCache_;
 };
 } // namespace
 
 OpenPgpEncryptionProvider::OpenPgpEncryptionProvider(AccountInfoAccessingHost *accountInfo, ContactInfoAccessingHost *contacts, bool ox) :
-    accountInfo_(accountInfo), contacts_(contacts), ox_(ox), gpgAvailable_(PGPUtil::instance().pgpAvailable())
+    accountInfo_(accountInfo), contacts_(contacts), ox_(ox), gpgAvailable_(PGPUtil::instance().pgpAvailable()),
+    replayCache_(ox ? std::make_shared<OxRttReplayCache>() : nullptr)
 {
 }
 QString OpenPgpEncryptionProvider::id() const { return ox_ ? QStringLiteral("openpgp-ox") : QStringLiteral("openpgp"); }
@@ -641,5 +679,5 @@ Provider::Session *OpenPgpEncryptionProvider::startSession(int account, const Co
 {
     if (accountInfo_->getId(account) == QLatin1String("-1"))
         return nullptr;
-    return new OpenPgpSession(accountInfo_, contacts_, account, context, ox_);
+    return new OpenPgpSession(accountInfo_, contacts_, account, context, ox_, replayCache_);
 }

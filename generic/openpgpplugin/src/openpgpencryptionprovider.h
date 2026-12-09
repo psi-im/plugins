@@ -2,6 +2,9 @@
 #pragma once
 
 #include "encryptionmethodprovider.h"
+#include <memory>
+
+class OxRttReplayCache;
 
 class AccountInfoAccessingHost;
 class ContactInfoAccessingHost;
@@ -26,4 +29,5 @@ private:
     ContactInfoAccessingHost *contacts_;
     bool ox_;
     bool gpgAvailable_ = false;
+    std::shared_ptr<OxRttReplayCache> replayCache_;
 };
