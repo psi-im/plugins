@@ -100,3 +100,9 @@ install(
     ${PLUGINS_INSTALL_PATH}
     COMPONENT plugins
 )
+
+
+# The regression test is built explicitly by CI, not by normal packaging.
+add_executable(stopspam_answer_test EXCLUDE_FROM_ALL tests/challengeanswer.cpp)
+target_include_directories(stopspam_answer_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(stopspam_answer_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Core)

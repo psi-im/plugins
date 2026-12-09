@@ -181,3 +181,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Test StopSpam challenge answer matching
+        run: |
+          cmake --build build --target stopspam_answer_test
+          build/psi/stopspam_answer_test
