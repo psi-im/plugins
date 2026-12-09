@@ -1,5 +1,6 @@
 name: Official plugins release
 on:
+  create:
   workflow_dispatch:
     inputs:
       tag:
@@ -11,31 +12,47 @@ permissions:
   contents: write
   actions: write
 
-concurrency:
-  group: plugins-release-${{ inputs.tag }}
-  cancel-in-progress: false
-
 jobs:
   release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/'))
+    concurrency:
+      group: plugins-release
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
 
       - name: Verify tagged sources and dependency lock
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          RELEASE_TAG="$INPUT_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME#release/}"
+          fi
           [[ "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::Expected a version tag such as 1.6 or 1.6.2"; exit 1; }
           git fetch --force --tags
-          test "$(git tag --list "$RELEASE_TAG")" = "$RELEASE_TAG"
-          source_sha=$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            source_sha="$GITHUB_SHA"
+            test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$source_sha"
+            test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$source_sha"
+            source_ref="$GITHUB_REF_NAME"
+            if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+              test "$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")" = "$source_sha"
+            fi
+          else
+            source_sha=$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")
+            source_ref="$RELEASE_TAG"
+          fi
           test "$(git rev-parse HEAD)" = "$source_sha"
           if [[ "$RELEASE_TAG" == 1.6 ]]; then
             test "$source_sha" = d485d702079d9b54285cf83ce9ae4534e88b70f3 || {
@@ -57,19 +74,20 @@ jobs:
             test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq .object.sha)" = "$qca_sha"
           fi
           echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "SOURCE_REF=$source_ref" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
 
       - name: Package tagged sources with the existing Qt 6.12 matrix
         id: packaging
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           workflow=qt612-packages.yml
           baseline=$(gh run list --workflow "$workflow" --limit 50 --json databaseId |
             jq '[.[].databaseId] | max // 0')
-          gh workflow run "$workflow" --ref "$RELEASE_TAG"
+          gh workflow run "$workflow" --ref "$SOURCE_REF"
           run_id=""
           for _ in {1..36}; do
             sleep 5
@@ -109,8 +127,6 @@ jobs:
 
       - name: Verify package provenance and build release archives
         shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -153,7 +169,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           cat > release-notes.md <<'NOTES'
@@ -166,6 +181,16 @@ jobs:
           application or Qt runtime. Linux Qt5 distribution builds and Android
           plugin packaging are not included.
           NOTES
+          # Tag only after the complete matrix and provenance checks pass.
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            git fetch --tags origin
+            if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+              test "$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")" = "$SOURCE_SHA"
+            else
+              git tag "$RELEASE_TAG" "$SOURCE_SHA"
+              git push origin "refs/tags/$RELEASE_TAG"
+            fi
+          fi
           gh release create "$RELEASE_TAG" release-assets/*.zip release-assets/SHA256SUMS.txt \
             --verify-tag --title "Psi plugins $RELEASE_TAG (Qt 6.12)" \
             --notes-file release-notes.md
