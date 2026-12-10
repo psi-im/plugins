@@ -1,6 +1,5 @@
-# OpenPGP RC follow-up
+# OpenPGP Security follow-up
 
-- [x] Cache the GnuPG availability probe for the lifetime of the process; retain fresh explicit diagnostics and check the real exit status. Regression exercises 135 repeated requests for working and failing executables.
-- [x] Expose the shared OpenPGP/OX key manager from Security for the selected account; construct it on demand with explicit Apply/OK. Retain the existing standalone plugin dialog. Avoid rewriting unchanged gpg-agent TTL.
-- [ ] Verify Qt5/Qt6 CI and live Security dialog/key operations in Psi; publish the next plugin release only after review.
-- [ ] Review further per-contact key/trust UI and host-side multiple-plugin dialog lifetime separately.
+- [x] Keep separate legacy and OX protocol providers, with one shared inline OpenPGP settings page.
+- [x] Reuse the key manager, defer keyring loading until first show, and expose optional Qt settings lifecycle/account-rebind slots without changing the provider vtable.
+- [ ] Verify coordinated Psi host changes, account switching, Apply/Cancel and key operations in CI and the packaged application. Retain the standalone plugin options as a compatibility fallback.
