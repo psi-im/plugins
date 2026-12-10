@@ -191,3 +191,9 @@ jobs:
         run: |
           cmake --build build --target ox_rtt_replay_test
           build/psi/ox_rtt_replay_test
+
+      - name: Test cached GnuPG availability and fresh diagnostics
+        run: |
+          cmake --build build --target gpg_availability_test
+          build/psi/gpg_availability_test success
+          build/psi/gpg_availability_test failure

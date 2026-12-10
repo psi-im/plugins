@@ -35,6 +35,8 @@ public:
 
     bool success() const;
     bool info(QString &message);
+    // Cached for this process; explicit Diagnostics still performs a fresh probe.
+    static bool available();
     bool reloadGpgAgentConfig();
 
     QString binPath() const;

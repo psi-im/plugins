@@ -51,12 +51,7 @@ PGPUtil &PGPUtil::instance()
     return *m_instance;
 }
 
-bool PGPUtil::pgpAvailable()
-{
-    QString    message;
-    GpgProcess gpg;
-    return gpg.info(message);
-}
+bool PGPUtil::pgpAvailable() { return GpgProcess::available(); }
 
 QString PGPUtil::stripHeaderFooter(const QString &str)
 {

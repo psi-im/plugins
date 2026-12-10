@@ -44,6 +44,8 @@ public:
     void setAccountInfoAccessingHost(AccountInfoAccessingHost *host);
     void setPsiAccountControllingHost(PsiAccountControllingHost *host);
 
+    // Set before assigning the account host for account-specific Security UI.
+    void setAccountFilter(int account) { m_accountFilter = account; }
     void loadSettings();
     void saveSettings();
 
@@ -80,6 +82,8 @@ private:
     void copyFingerprintFromTable(QStandardItemModel *tableModel, const QModelIndexList &indexesList, const int column);
 
 private:
+    int                        m_accountFilter = -1;
+    int                        m_loadedPasswordExpiration = 0;
     Ui::Options               *m_ui                  = nullptr;
     GPGProc                   *m_gpgProc             = nullptr;
     OptionAccessingHost       *m_optionHost          = nullptr;

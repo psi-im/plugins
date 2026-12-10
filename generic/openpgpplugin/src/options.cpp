@@ -140,9 +140,11 @@ void Options::setPsiAccountControllingHost(PsiAccountControllingHost *host) { m_
 void Options::loadSettings()
 {
     { // Encryption policy
-        m_ui->alwaysEnabled->setChecked(m_optionHost->getGlobalOption("options.pgp.always-enabled").toBool());
-        m_ui->enabledByDefault->setChecked(m_optionHost->getGlobalOption("options.pgp.enabled-by-default").toBool());
-        m_ui->disabledByDefault->setChecked(!m_ui->enabledByDefault->isChecked());
+        const bool always = m_optionHost->getGlobalOption("options.pgp.always-enabled").toBool();
+        const bool byDefault = m_optionHost->getGlobalOption("options.pgp.enabled-by-default").toBool();
+        m_ui->alwaysEnabled->setChecked(always);
+        m_ui->enabledByDefault->setChecked(!always && byDefault);
+        m_ui->disabledByDefault->setChecked(!always && !byDefault);
     }
     m_ui->autoAssign->setChecked(m_optionHost->getGlobalOption("options.pgp.auto-assign").toBool());
     m_ui->showPgpInfoInTooltips->setChecked(
@@ -152,6 +154,7 @@ void Options::loadSettings()
     m_ui->doNotSignPresence->setChecked(!m_optionHost->getPluginOption("sign-presence", true).toBool());
 
     loadGpgAgentConfigData();
+    m_loadedPasswordExpiration = m_ui->pwdExpirationTime->value();
 }
 
 void Options::saveSettings()
@@ -166,7 +169,11 @@ void Options::saveSettings()
     m_optionHost->setPluginOption("hide-key-message", m_ui->hideMessagesWithPgpKeys->isChecked());
     m_optionHost->setPluginOption("sign-presence", !m_ui->doNotSignPresence->isChecked());
 
-    updateGpgAgentConfig(m_ui->pwdExpirationTime->value());
+    const int expiration = m_ui->pwdExpirationTime->value();
+    if (expiration != m_loadedPasswordExpiration) {
+        updateGpgAgentConfig(expiration);
+        m_loadedPasswordExpiration = expiration;
+    }
 }
 
 void Options::addKey()
@@ -488,6 +495,8 @@ void Options::updateAccountsList()
     }
 
     for (int idx = 0; m_accountInfo->getId(idx) != "-1"; ++idx) {
+        if (m_accountFilter >= 0 && idx != m_accountFilter)
+            continue;
         m_ui->accounts->addItem(m_accountInfo->getName(idx), QVariant(idx));
     }
 
@@ -516,6 +525,8 @@ void Options::updateKnownKeys()
     }
 
     for (int idx = 0; m_accountInfo->getId(idx) != "-1"; ++idx) {
+        if (m_accountFilter >= 0 && idx != m_accountFilter)
+            continue;
         const auto knownKeysMap = m_accountInfo->getKnownPgpKeys(idx);
         if (knownKeysMap.isEmpty())
             continue;
@@ -560,6 +571,8 @@ void Options::updateOwnKeys()
     }
 
     for (int idx = 0; m_accountInfo->getId(idx) != "-1"; ++idx) {
+        if (m_accountFilter >= 0 && idx != m_accountFilter)
+            continue;
         const QString &&keyId = m_accountInfo->getPgpKey(idx);
         if (keyId.isEmpty())
             continue;
