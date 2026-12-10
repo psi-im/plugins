@@ -71,6 +71,7 @@ bool OpenPgpPlugin::enable()
         return false;
     }
     m_provider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo);
+    m_provider->setSettingsHosts(m_optionHost, m_accountHost);
     if (!m_encryptionHost->registerEncryptionMethod(m_provider)) {
         delete m_provider;
         m_provider = nullptr;
@@ -78,6 +79,7 @@ bool OpenPgpPlugin::enable()
         return false;
     }
     m_oxProvider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo, true);
+    m_oxProvider->setSettingsHosts(m_optionHost, m_accountHost);
     if (!m_encryptionHost->registerEncryptionMethod(m_oxProvider)) {
         delete m_oxProvider;
         m_oxProvider = nullptr;
@@ -107,7 +109,11 @@ void OpenPgpPlugin::setEncryptionMethodAccessingHost(EncryptionMethodAccessingHo
     m_encryptionHost = host;
 }
 
-void OpenPgpPlugin::applyOptions() { m_optionsDialog->saveSettings(); }
+void OpenPgpPlugin::applyOptions()
+{
+    if (m_optionsDialog)
+        m_optionsDialog->saveSettings();
+}
 
 void OpenPgpPlugin::restoreOptions() { }
 

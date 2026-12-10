@@ -127,3 +127,9 @@ install(
 add_executable(ox_rtt_replay_test EXCLUDE_FROM_ALL tests/oxrttreplaytest.cpp)
 target_include_directories(ox_rtt_replay_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(ox_rtt_replay_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Core)
+
+if(UNIX)
+    add_executable(gpg_availability_test EXCLUDE_FROM_ALL tests/gpgavailabilitytest.cpp src/gpgprocess.cpp src/gpgprocess.h)
+    target_include_directories(gpg_availability_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(gpg_availability_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Core)
+endif()

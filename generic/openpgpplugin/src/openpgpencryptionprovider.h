@@ -8,10 +8,16 @@ class OxRttReplayCache;
 
 class AccountInfoAccessingHost;
 class ContactInfoAccessingHost;
+class OptionAccessingHost;
+class PsiAccountControllingHost;
 
 class OpenPgpEncryptionProvider final : public EncryptionMethodProvider {
 public:
     explicit OpenPgpEncryptionProvider(AccountInfoAccessingHost *accountInfo, ContactInfoAccessingHost *contacts, bool ox = false);
+
+    void setSettingsHosts(OptionAccessingHost *options, PsiAccountControllingHost *accounts);
+    UiCapabilities uiCapabilities() const override;
+    QWidget *createSettingsWidget(int account, QWidget *parent) override;
 
     QString id() const override;
     QString name() const override;
@@ -27,6 +33,8 @@ public:
 private:
     AccountInfoAccessingHost *accountInfo_;
     ContactInfoAccessingHost *contacts_;
+    OptionAccessingHost *optionHost_ = nullptr;
+    PsiAccountControllingHost *accountHost_ = nullptr;
     bool ox_;
     bool gpgAvailable_ = false;
     std::shared_ptr<OxRttReplayCache> replayCache_;

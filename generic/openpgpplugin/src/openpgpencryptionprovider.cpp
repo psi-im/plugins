@@ -9,6 +9,13 @@
 #include <QXmlStreamReader>
 #include "gpgprocess.h"
 #include "pgputil.h"
+#include "options.h"
+
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 #include <QCoreApplication>
 #include <QDomDocument>
@@ -646,6 +653,78 @@ OpenPgpEncryptionProvider::OpenPgpEncryptionProvider(AccountInfoAccessingHost *a
     replayCache_(ox ? std::make_shared<OxRttReplayCache>() : nullptr)
 {
 }
+void OpenPgpEncryptionProvider::setSettingsHosts(OptionAccessingHost *options, PsiAccountControllingHost *accounts)
+{
+    optionHost_ = options;
+    accountHost_ = accounts;
+}
+
+Provider::UiCapabilities OpenPgpEncryptionProvider::uiCapabilities() const
+{
+    return optionHost_ && accountHost_ ? UiCapabilities(Settings) : UiCapabilities();
+}
+
+QWidget *OpenPgpEncryptionProvider::createSettingsWidget(int account, QWidget *parent)
+{
+    if (!optionHost_ || !accountHost_ || accountInfo_->getId(account) == QLatin1String("-1"))
+        return nullptr;
+
+    // Both wire protocols use the same keyring, account assignments and
+    // configuration. Construct the expensive key manager only on demand, and
+    // keep its own Apply/OK semantics (the provider API has no apply callback).
+    auto *page = new QWidget(parent);
+    auto *layout = new QVBoxLayout(page);
+    auto *hint = new QLabel(tr("OpenPGP and OpenPGP (OX) share GnuPG keys and settings."), page);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto *button = new QPushButton(tr("Manage OpenPGP keys and settings…"), page);
+    layout->addWidget(button, 0, Qt::AlignLeft);
+    layout->addStretch();
+
+    const QString accountId = accountInfo_->getId(account);
+    auto *accounts = accountInfo_;
+    auto *optionsHost = optionHost_;
+    auto *accountHost = accountHost_;
+    QObject::connect(button, &QPushButton::clicked, page, [page, accountId, accounts, optionsHost, accountHost]() {
+        if (auto *existing = page->findChild<QDialog *>(QStringLiteral("openpgpSettingsDialog"))) {
+            existing->raise();
+            existing->activateWindow();
+            return;
+        }
+        int selected = 0;
+        while (accounts->getId(selected) != accountId && accounts->getId(selected) != QLatin1String("-1"))
+            ++selected;
+        if (accounts->getId(selected) == QLatin1String("-1"))
+            return;
+        auto *dialog = new QDialog(page);
+        dialog->setObjectName(QStringLiteral("openpgpSettingsDialog"));
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(tr("OpenPGP settings"));
+        auto *dialogLayout = new QVBoxLayout(dialog);
+        auto *options = new Options(dialog);
+        options->setAttribute(Qt::WA_DeleteOnClose, false);
+        options->setAccountFilter(selected);
+        options->setOptionAccessingHost(optionsHost);
+        options->setAccountInfoAccessingHost(accounts);
+        options->setPsiAccountControllingHost(accountHost);
+        options->loadSettings();
+        dialogLayout->addWidget(options);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply
+                                             | QDialogButtonBox::Cancel, dialog);
+        dialogLayout->addWidget(buttons);
+        QObject::connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, options,
+                         &Options::saveSettings);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [dialog, options]() {
+            options->saveSettings();
+            dialog->accept();
+        });
+        QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+        dialog->resize(680, 480);
+        dialog->open();
+    });
+    return page;
+}
+
 QString OpenPgpEncryptionProvider::id() const { return ox_ ? QStringLiteral("openpgp-ox") : QStringLiteral("openpgp"); }
 QString OpenPgpEncryptionProvider::name() const { return ox_ ? tr("OpenPGP (OX)") : tr("OpenPGP"); }
 QIcon OpenPgpEncryptionProvider::icon() const { return QIcon(QStringLiteral(":/icons/openpgp.png")); }

@@ -176,11 +176,31 @@ QString GpgProcess::findBin() const
     return QString();
 }
 
+bool GpgProcess::available()
+{
+    // All legacy and OX callers share the same executable selection. Do not
+    // start a subprocess for every presence, contact or method lookup.
+    static const bool result = [] {
+        QString message;
+        GpgProcess gpg;
+        return gpg.info(message);
+    }();
+    return result;
+}
+
 bool GpgProcess::info(QString &message)
 {
     const QStringList &&arguments = { "--version", "--no-tty" };
+    if (m_gpgBin.isEmpty()) {
+        message = tr("GnuPG program not found");
+        return false;
+    }
     start(arguments);
-    waitForFinished();
+    const bool finished = waitForFinished(5000);
+    if (!finished && state() != NotRunning) {
+        kill();
+        waitForFinished();
+    }
 
     bool res = false;
     if (!m_gpgBin.isEmpty()) {
@@ -193,10 +213,8 @@ bool GpgProcess::info(QString &message)
 #if defined(Q_OS_WIN)
             message.replace("\r", "");
 #endif
-            res = true;
+            res = finished && exitStatus() == NormalExit && exitCode() == 0;
         }
-    } else {
-        message = tr("GnuPG program not found");
     }
 
     return res;
