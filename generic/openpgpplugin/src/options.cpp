@@ -32,6 +32,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QAbstractButton>
+#include <QShowEvent>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -49,18 +53,19 @@
 
 using OpenPgpPluginNamespace::GpgProcess;
 
-Options::Options(QWidget *parent) : QWidget(parent), m_ui(new Ui::Options)
+Options::Options(QWidget *parent, bool embedded) : QWidget(parent), m_embedded(embedded), m_ui(new Ui::Options)
 {
     m_ui->setupUi(this);
-    setAttribute(Qt::WA_DeleteOnClose);
+    setAttribute(Qt::WA_DeleteOnClose, !m_embedded);
 
     {
         m_allKeysTableModel = new Model(this);
         m_ui->allKeysTable->setModel(m_allKeysTableModel);
         connect(m_allKeysTableModel, &Model::keysListUpdated, this, &Options::allKeysTableModelUpdated);
 
-        // Delayed init
-        QTimer::singleShot(500, this, &Options::updateAllKeys);
+        // The embedded page loads its keyring only when first shown.
+        if (!m_embedded)
+            QTimer::singleShot(500, this, &Options::updateAllKeys);
 
         // Import key
         QAction *action;
@@ -120,6 +125,21 @@ Options::Options(QWidget *parent) : QWidget(parent), m_ui(new Ui::Options)
     }
 
     m_ui->tabWidget->setCurrentWidget(m_ui->knownKeysTab);
+    const auto changed = [this]() {
+        m_settingsDirty = true;
+        emit settingsChanged();
+    };
+    for (auto *button : m_ui->configurationTab->findChildren<QAbstractButton *>()) {
+        if (button->isCheckable())
+            connect(button, &QAbstractButton::clicked, this, changed);
+    }
+    connect(m_ui->pwdExpirationTime, qOverload<int>(&QSpinBox::valueChanged), this, changed);
+    if (m_embedded) {
+        // Only configuration changes enable the host Apply button; key actions are immediate.
+        for (auto *child : findChildren<QWidget *>())
+            child->setProperty("isOption", false);
+        m_ui->accounts->hide();
+    }
 }
 
 Options::~Options() { delete m_ui; }
@@ -130,10 +150,37 @@ void Options::setAccountInfoAccessingHost(AccountInfoAccessingHost *host)
 {
     m_accountInfo = host;
 
+    if (!m_embedded || m_keysInitialized) {
+        updateAccountsList();
+        updateKnownKeys();
+        updateOwnKeys();
+    }
+}
+
+void Options::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (!m_embedded || m_keysInitialized)
+        return;
+    m_keysInitialized = true;
     updateAccountsList();
     updateKnownKeys();
     updateOwnKeys();
+    updateAllKeys();
 }
+
+void Options::setSettingsAccount(int account)
+{
+    setAccountFilter(account);
+    if (m_keysInitialized) {
+        updateAccountsList();
+        updateKnownKeys();
+        updateOwnKeys();
+    }
+}
+
+void Options::applySettings() { saveSettings(); }
+void Options::restoreSettings() { loadSettings(); }
 
 void Options::setPsiAccountControllingHost(PsiAccountControllingHost *host) { m_accountHost = host; }
 
@@ -153,12 +200,16 @@ void Options::loadSettings()
     m_ui->hideMessagesWithPgpKeys->setChecked(m_optionHost->getPluginOption("hide-key-message", true).toBool());
     m_ui->doNotSignPresence->setChecked(!m_optionHost->getPluginOption("sign-presence", true).toBool());
 
+    const QSignalBlocker blocker(m_ui->pwdExpirationTime);
     loadGpgAgentConfigData();
     m_loadedPasswordExpiration = m_ui->pwdExpirationTime->value();
+    m_settingsDirty = false;
 }
 
 void Options::saveSettings()
 {
+    if (!m_settingsDirty)
+        return;
     { // Encryption policy
         m_optionHost->setGlobalOption("options.pgp.always-enabled", m_ui->alwaysEnabled->isChecked());
         m_optionHost->setGlobalOption("options.pgp.enabled-by-default", m_ui->enabledByDefault->isChecked());
@@ -174,6 +225,7 @@ void Options::saveSettings()
         updateGpgAgentConfig(expiration);
         m_loadedPasswordExpiration = expiration;
     }
+    m_settingsDirty = false;
 }
 
 void Options::addKey()

@@ -37,7 +37,7 @@ class Options : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Options(QWidget *parent = nullptr);
+    explicit Options(QWidget *parent = nullptr, bool embedded = false);
     ~Options();
 
     void setOptionAccessingHost(OptionAccessingHost *host);
@@ -49,7 +49,17 @@ public:
     void loadSettings();
     void saveSettings();
 
+signals:
+    void settingsChanged();
+
+protected:
+    void showEvent(QShowEvent *event) override;
+
 public slots:
+    void applySettings();
+    void restoreSettings();
+    void setSettingsAccount(int account);
+
     void addKey();
     void deleteKey();
 
@@ -82,6 +92,9 @@ private:
     void copyFingerprintFromTable(QStandardItemModel *tableModel, const QModelIndexList &indexesList, const int column);
 
 private:
+    bool                       m_embedded = false;
+    bool                       m_keysInitialized = false;
+    bool                       m_settingsDirty = false;
     int                        m_accountFilter = -1;
     int                        m_loadedPasswordExpiration = 0;
     Ui::Options               *m_ui                  = nullptr;
