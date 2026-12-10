@@ -85,7 +85,8 @@ jobs:
           set -euo pipefail
           mkdir -p qca-sdk qca-download
           gh release download "$QCA_TAG" --repo psi-im/qca --pattern "$QCA_ASSET" --dir qca-download
-          unzip -q "qca-download/$QCA_ASSET" -d qca-sdk
+          # CMake is already required by the build; Git Bash need not ship unzip.
+          (cd qca-sdk && cmake -E tar xf "../qca-download/$QCA_ASSET")
           test -f qca-sdk/lib/cmake/Qca3-qt6/Qca3-qt6Config.cmake
           test -f qca-sdk/QT-SDK-VERSION.txt
           test "$(tr -d '\r\n' < qca-sdk/QT-SDK-VERSION.txt)" = '6.12.0'
