@@ -10,6 +10,7 @@
 #include "gpgprocess.h"
 #include "pgputil.h"
 #include "options.h"
+#include "openpgpmessaging.h"
 
 #include <QCoreApplication>
 #include <QDomDocument>
@@ -651,6 +652,27 @@ void OpenPgpEncryptionProvider::setSettingsHosts(OptionAccessingHost *options, P
 {
     optionHost_ = options;
     accountHost_ = accounts;
+}
+
+bool OpenPgpEncryptionProvider::setEncryptionIdentityServicesManaged(bool managed)
+{
+    // The two wire methods share one account key store and one identity
+    // service. Only the legacy provider registers these account-level hooks.
+    identityServicesManaged_ = !ox_ && messaging_ && managed;
+    return identityServicesManaged_;
+}
+
+bool OpenPgpEncryptionProvider::importEncryptionPublicKey(int account, const QString &jid, const QString &body)
+{
+    return messaging_ && !ox_ && accountInfo_->getId(account) != QLatin1String("-1")
+        && messaging_->importPublicKeyMessage(account, jid, body);
+}
+
+QDomElement OpenPgpEncryptionProvider::signEncryptionPresence(int account, const QString &status)
+{
+    if (!messaging_ || ox_ || accountInfo_->getId(account) == QLatin1String("-1"))
+        return {};
+    return messaging_->presenceSignature(account, status);
 }
 
 Provider::UiCapabilities OpenPgpEncryptionProvider::uiCapabilities() const
