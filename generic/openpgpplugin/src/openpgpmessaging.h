@@ -40,10 +40,10 @@ public:
     bool incomingStanza(int account, const QDomElement &stanza);
     bool outgoingStanza(int account, QDomElement &stanza);
 
-    void sendPublicKey(int account, const QString &toJid, const QString &keyId, const QString &userId);
+    bool importPublicKeyMessage(int account, const QString &from, const QString &body);
+    QDomElement presenceSignature(int account, const QString &status);
 
-private:
-    bool processOutgoingPresence(int account, QDomElement &stanza);
+    void sendPublicKey(int account, const QString &toJid, const QString &keyId, const QString &userId);
 
 private:
     OptionAccessingHost       *m_optionHost    = nullptr;

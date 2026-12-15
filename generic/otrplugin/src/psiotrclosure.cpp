@@ -27,13 +27,11 @@
 
 #include "psiotrclosure.h"
 
-#include <QAction>
 #include <QComboBox>
 #include <QDialog>
 #include <QFont>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMessageBox>
 #include <QObject>
 #include <QProgressBar>
@@ -48,6 +46,7 @@ AuthenticationDialog::AuthenticationDialog(OtrMessaging *otrc, const QString &ac
     QDialog(parent), m_otr(otrc), m_method(METHOD_QUESTION), m_account(account), m_contact(contact), m_isSender(sender)
 {
     setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName(QStringLiteral("otrAuthenticationDialog"));
 
     m_contactName = m_otr->humanContact(m_account, m_contact);
 
@@ -268,6 +267,8 @@ void AuthenticationDialog::changeMethod(int index)
 
 void AuthenticationDialog::startAuthentication()
 {
+    if (!isEnabled() || m_otr->getMessageState(m_account, m_contact) != OTR_MESSAGESTATE_ENCRYPTED)
+        return;
     switch (m_method) {
     case METHOD_QUESTION:
         if (m_questionEdit->text().isEmpty() || m_answerEdit->text().isEmpty()) {
@@ -320,12 +321,17 @@ void AuthenticationDialog::startAuthentication()
                         + tr("Fingerprint: ") + m_fpr.fingerprintHuman + "\n\n"
                         + tr("Have you verified that this is in fact the correct fingerprint?"));
 
-            QMessageBox mb(QMessageBox::Information, tr("Confirm action"), msg, QMessageBox::Yes | QMessageBox::No,
-                           this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
-
-            m_otr->verifyFingerprint(m_fpr, mb.exec() == QMessageBox::Yes);
-
-            close();
+            auto *confirmation = new QMessageBox(QMessageBox::Information, tr("Confirm action"), msg,
+                                                 QMessageBox::Yes | QMessageBox::No, this);
+            confirmation->setAttribute(Qt::WA_DeleteOnClose);
+            connect(confirmation, &QMessageBox::finished, this, [this](int result) {
+                if (!isEnabled() || m_otr->getMessageState(m_account, m_contact) != OTR_MESSAGESTATE_ENCRYPTED)
+                    return;
+                if (result == QMessageBox::Yes || result == QMessageBox::No)
+                    m_otr->verifyFingerprint(m_fpr, result == QMessageBox::Yes);
+                close();
+            });
+            confirmation->open();
         }
 
         break;
@@ -392,42 +398,31 @@ void AuthenticationDialog::notify(const QMessageBox::Icon icon, const QString &m
 //-----------------------------------------------------------------------------
 
 PsiOtrClosure::PsiOtrClosure(const QString &account, const QString &contact, OtrMessaging *otrc) :
-    m_otr(otrc), m_account(account), m_contact(contact), m_chatDlgMenu(nullptr), m_chatDlgAction(nullptr),
-    m_authenticateAction(nullptr), m_sessionIdAction(nullptr), m_fingerprintAction(nullptr),
-    m_startSessionAction(nullptr), m_endSessionAction(nullptr), m_parentWidget(nullptr), m_authDialog(nullptr)
+    m_otr(otrc), m_account(account), m_contact(contact)
 {
 }
 
-//-----------------------------------------------------------------------------
+PsiOtrClosure::~PsiOtrClosure() { delete m_authDialog.data(); }
 
-PsiOtrClosure::~PsiOtrClosure() { delete m_chatDlgMenu; }
-
-//-----------------------------------------------------------------------------
-
-void PsiOtrClosure::initiateSession(bool b)
+void PsiOtrClosure::authenticateContact(QObject *scope)
 {
-    Q_UNUSED(b);
-    if (m_contact.isEmpty())
+    if (!scope)
         return;
-    m_otr->startSession(m_account, m_contact);
-}
-
-//-----------------------------------------------------------------------------
-
-void PsiOtrClosure::authenticateContact(bool)
-{
     if (m_authDialog || !encrypted()) {
+        scope->deleteLater();
         return;
     }
 
     m_authDialog = new AuthenticationDialog(m_otr, m_account, m_contact, QString(), true);
-
-    connect(m_authDialog, &AuthenticationDialog::destroyed, this, &PsiOtrClosure::finishAuth);
-
-    m_authDialog->show();
+    auto *dialog = m_authDialog.data();
+    connect(dialog, &QObject::destroyed, scope, &QObject::deleteLater);
+    connect(scope, &QObject::destroyed, dialog, [dialog] {
+        // A selection change must invalidate an already open authentication dialog.
+        dialog->setEnabled(false);
+        dialog->close();
+    });
+    dialog->show();
 }
-
-//-----------------------------------------------------------------------------
 
 void PsiOtrClosure::receivedSMP(const QString &question)
 {
@@ -435,14 +430,10 @@ void PsiOtrClosure::receivedSMP(const QString &question)
         m_otr->abortSMP(m_account, m_contact);
         return;
     }
-    if (m_authDialog) {
-        disconnect(m_authDialog, &AuthenticationDialog::destroyed, this, &PsiOtrClosure::finishAuth);
-        finishAuth();
-    }
+    if (m_authDialog)
+        delete m_authDialog.data();
 
     m_authDialog = new AuthenticationDialog(m_otr, m_account, m_contact, question, false);
-
-    connect(m_authDialog, &AuthenticationDialog::destroyed, this, &PsiOtrClosure::finishAuth);
 
     m_authDialog->show();
 }
@@ -451,19 +442,11 @@ void PsiOtrClosure::receivedSMP(const QString &question)
 
 void PsiOtrClosure::updateSMP(int progress)
 {
-    if (m_authDialog) {
+    if (m_authDialog && m_authDialog->isEnabled()) {
         m_authDialog->updateSMP(progress);
-        m_authDialog->show();
+        if (m_authDialog && m_authDialog->isEnabled())
+            m_authDialog->show();
     }
-}
-
-//-----------------------------------------------------------------------------
-
-void PsiOtrClosure::finishAuth()
-{
-    m_authDialog = nullptr;
-
-    updateMessageState();
 }
 
 //-----------------------------------------------------------------------------
@@ -484,15 +467,6 @@ void PsiOtrClosure::sessionID(bool)
 
 //-----------------------------------------------------------------------------
 
-void PsiOtrClosure::endSession(bool b)
-{
-    Q_UNUSED(b);
-    m_otr->endSession(m_account, m_contact);
-    updateMessageState();
-}
-
-//-----------------------------------------------------------------------------
-
 void PsiOtrClosure::fingerprint(bool)
 {
     QString fingerprint = m_otr->getPrivateKeys().value(
@@ -507,96 +481,9 @@ void PsiOtrClosure::fingerprint(bool)
 
 void PsiOtrClosure::updateMessageState()
 {
-    if (m_chatDlgAction) {
-        OtrMessageState state = m_otr->getMessageState(m_account, m_contact);
-
-        QString stateString(m_otr->getMessageStateString(m_account, m_contact));
-
-        if (state == OTR_MESSAGESTATE_ENCRYPTED) {
-            if (m_otr->isVerified(m_account, m_contact)) {
-                m_chatDlgAction->setIcon(QIcon(":/otrplugin/otr_yes.png"));
-            } else {
-                m_chatDlgAction->setIcon(QIcon(":/otrplugin/otr_unverified.png"));
-                stateString += ", " + tr("unverified");
-            }
-        } else {
-            m_chatDlgAction->setIcon(QIcon(":/otrplugin/otr_no.png"));
-        }
-
-        m_chatDlgAction->setText(tr("OTR Messaging [%1]").arg(stateString));
-
-        if (state == OTR_MESSAGESTATE_ENCRYPTED) {
-            m_startSessionAction->setText(tr("Refre&sh private conversation"));
-            m_authenticateAction->setEnabled(true);
-            m_sessionIdAction->setEnabled(true);
-            m_endSessionAction->setEnabled(true);
-        } else {
-            m_startSessionAction->setText(tr("&Start private conversation"));
-            if (state == OTR_MESSAGESTATE_PLAINTEXT) {
-                m_authenticateAction->setEnabled(false);
-                m_sessionIdAction->setEnabled(false);
-                m_endSessionAction->setEnabled(false);
-            } else // finished, unknown
-            {
-                m_endSessionAction->setEnabled(true);
-                m_authenticateAction->setEnabled(false);
-                m_sessionIdAction->setEnabled(false);
-            }
-        }
-
-        m_startSessionAction->setToolTip(QString());
-        if (m_otr->getPolicy() < OTR_POLICY_ENABLED) {
-            m_startSessionAction->setEnabled(false);
-            m_endSessionAction->setEnabled(false);
-        } else {
-            m_startSessionAction->setEnabled(true);
-        }
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-QAction *PsiOtrClosure::getChatDlgMenu(QObject *parent)
-{
-    m_parentWidget  = parent;
-    m_chatDlgAction = new QAction(QString(), this);
-
-    m_chatDlgMenu = new QMenu();
-
-    m_startSessionAction = m_chatDlgMenu->addAction(QString());
-    connect(m_startSessionAction, &QAction::triggered, this, &PsiOtrClosure::initiateSession);
-
-    m_endSessionAction = m_chatDlgMenu->addAction(tr("&End private conversation"));
-    connect(m_endSessionAction, &QAction::triggered, this, &PsiOtrClosure::endSession);
-
-    m_chatDlgMenu->insertSeparator(nullptr);
-
-    m_authenticateAction = m_chatDlgMenu->addAction(tr("&Authenticate contact"));
-    connect(m_authenticateAction, &QAction::triggered, this, &PsiOtrClosure::authenticateContact);
-
-    m_sessionIdAction = m_chatDlgMenu->addAction(tr("Show secure session &ID"));
-    connect(m_sessionIdAction, &QAction::triggered, this, &PsiOtrClosure::sessionID);
-
-    m_fingerprintAction = m_chatDlgMenu->addAction(tr("Show own &fingerprint"));
-    connect(m_fingerprintAction, &QAction::triggered, this, &PsiOtrClosure::fingerprint);
-
-    connect(m_chatDlgAction, &QAction::triggered, this, &PsiOtrClosure::showMenu);
-
-    updateMessageState();
-
-    return m_chatDlgAction;
-}
-
-//-----------------------------------------------------------------------------
-
-void PsiOtrClosure::showMenu() { m_chatDlgMenu->popup(QCursor::pos(), m_chatDlgAction); }
-
-//-----------------------------------------------------------------------------
-
-void PsiOtrClosure::disable()
-{
-    if (m_chatDlgAction) {
-        m_chatDlgAction->setEnabled(false);
+    if (m_authDialog && !encrypted()) {
+        m_authDialog->setEnabled(false);
+        m_authDialog->deleteLater();
     }
 }
 

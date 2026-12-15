@@ -72,6 +72,7 @@ bool OpenPgpPlugin::enable()
     }
     m_provider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo);
     m_provider->setSettingsHosts(m_optionHost, m_accountHost);
+    m_provider->setIdentityMessaging(m_pgpMessaging);
     if (!m_encryptionHost->registerEncryptionMethod(m_provider)) {
         delete m_provider;
         m_provider = nullptr;
@@ -177,12 +178,13 @@ void OpenPgpPlugin::setStanzaSendingHost(StanzaSendingHost *host) { m_pgpMessagi
 
 bool OpenPgpPlugin::incomingStanza(int account, const QDomElement &stanza)
 {
-    return m_pgpMessaging->incomingStanza(account, stanza);
+    // Compatibility with hosts predating the provider identity contract.
+    return m_provider && !m_provider->identityServicesManaged() && m_pgpMessaging->incomingStanza(account, stanza);
 }
 
 bool OpenPgpPlugin::outgoingStanza(int account, QDomElement &stanza)
 {
-    return m_pgpMessaging->outgoingStanza(account, stanza);
+    return m_provider && !m_provider->identityServicesManaged() && m_pgpMessaging->outgoingStanza(account, stanza);
 }
 
 void OpenPgpPlugin::setPsiAccountControllingHost(PsiAccountControllingHost *host)

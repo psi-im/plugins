@@ -41,14 +41,17 @@ void OpenPgpMessaging::setPsiAccountControllingHost(PsiAccountControllingHost *h
 
 bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
 {
-    if (!m_optionHost->getPluginOption("auto-import", true).toBool())
-        return false;
-
     const auto type = stanza.attribute(QStringLiteral("type"), QStringLiteral("normal"));
     if (stanza.tagName() != "message" || (type != "chat" && type != "normal"))
         return false;
+    return importPublicKeyMessage(account, stanza.attribute(QStringLiteral("from")),
+                                  stanza.firstChildElement(QStringLiteral("body")).text());
+}
 
-    QString body = stanza.firstChildElement("body").text();
+bool OpenPgpMessaging::importPublicKeyMessage(int account, const QString &from, const QString &body)
+{
+    if (from.isEmpty() || !m_optionHost->getPluginOption("auto-import", true).toBool())
+        return false;
 
     int start = body.indexOf("-----BEGIN PGP PUBLIC KEY BLOCK-----");
     if (start == -1) {
@@ -66,12 +69,17 @@ bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
     GpgProcess        gpg;
     const QStringList arguments { "--batch", "--import" };
     gpg.start(arguments);
-    gpg.waitForStarted();
-    gpg.write(key.toUtf8());
-    gpg.closeWriteChannel();
-    gpg.waitForFinished();
+    bool finished = false;
+    if (gpg.waitForStarted()) {
+        gpg.write(key.toUtf8());
+        gpg.closeWriteChannel();
+        finished = gpg.waitForFinished();
+    }
+    if (!finished && gpg.state() != QProcess::NotRunning) {
+        gpg.kill();
+        gpg.waitForFinished();
+    }
 
-    QString from = stanza.attribute("from");
     // Cut trash from gpg command output
     QString res = QString::fromUtf8(gpg.readAllStandardError());
     res         = m_stanzaSending->escape(res.mid(0, res.indexOf('\n')));
@@ -80,25 +88,20 @@ bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
     res.replace("&gt;", ">");
     m_accountHost->appendSysMsg(account, from, res);
 
-    // Don't hide message if an error occurred
-    if (gpg.exitCode()) {
-        return false;
-    }
-
-    if (!m_optionHost->getPluginOption("hide-key-message", true).toBool()) {
-        return false;
-    } else {
-        return true;
-    }
+    // A failed start, crash, timeout or import error must not hide the message.
+    return finished && gpg.exitStatus() == QProcess::NormalExit && gpg.exitCode() == 0
+        && m_optionHost->getPluginOption("hide-key-message", true).toBool();
 }
 
 bool OpenPgpMessaging::outgoingStanza(int account, QDomElement &stanza)
 {
-    if (stanza.tagName() == "presence") {
-        return processOutgoingPresence(account, stanza);
-    }
-
-    return false;
+    if (stanza.tagName() != "presence")
+        return false;
+    const auto signature = presenceSignature(account, stanza.firstChildElement(QStringLiteral("status")).text());
+    if (signature.isNull())
+        return false;
+    stanza.appendChild(stanza.ownerDocument().importNode(signature, true));
+    return true;
 }
 
 void OpenPgpMessaging::sendPublicKey(int account, const QString &toJid, const QString &keyId, const QString &userId)
@@ -124,20 +127,11 @@ void OpenPgpMessaging::sendPublicKey(int account, const QString &toJid, const QS
     m_accountHost->appendSysMsg(account, toJid, res);
 }
 
-bool OpenPgpMessaging::processOutgoingPresence(int account, QDomElement &stanza)
+QDomElement OpenPgpMessaging::presenceSignature(int account, const QString &status)
 {
-    const QString &&keyId = m_accountInfo->getPgpKey(account);
-    if (keyId.isEmpty())
-        return false;
-
-    if (!m_optionHost->getPluginOption("sign-presence", true).toBool())
-        return false;
-
-    QString      status;
-    QDomNodeList statusList = stanza.elementsByTagName("status");
-    if (!statusList.isEmpty()) {
-        status = statusList.at(0).toElement().text();
-    }
+    const QString keyId = m_accountInfo->getPgpKey(account);
+    if (keyId.isEmpty() || !m_optionHost->getPluginOption("sign-presence", true).toBool())
+        return {};
 
     GpgTransaction transaction(GpgTransaction::Type::Sign, keyId);
     transaction.setStdInString(status);
@@ -145,19 +139,17 @@ bool OpenPgpMessaging::processOutgoingPresence(int account, QDomElement &stanza)
     if (transaction.executeNow()) {
         const QString &&signedStatus = PGPUtil::instance().stripHeaderFooter(transaction.stdOutString());
         if (signedStatus.isEmpty())
-            return false;
+            return {};
 
         QDomDocument doc;
-        QDomElement  xItem = doc.createElementNS("jabber:x:signed", "x");
-        QDomText     xText = doc.createTextNode(signedStatus);
-        xItem.appendChild(xText);
-        stanza.appendChild(xItem);
-
-        return true;
+        QDomElement signature = doc.createElementNS(QStringLiteral("jabber:x:signed"), QStringLiteral("x"));
+        signature.appendChild(doc.createTextNode(signedStatus));
+        doc.appendChild(signature);
+        return signature;
     } else {
         PGPUtil::showDiagnosticText(
             tr("There was an error trying to sign your status.\nReason: %1.").arg(transaction.stdErrString()),
             transaction.errorString());
-        return false;
+        return {};
     }
 }

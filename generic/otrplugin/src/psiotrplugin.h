@@ -48,7 +48,6 @@
 #include "stanzafilter.h"
 #include "stanzasender.h"
 #include "stanzasendinghost.h"
-#include "toolbariconaccessor.h"
 
 class ApplicationInfoAccessingHost;
 class PsiAccountControllingHost;
@@ -58,7 +57,6 @@ class IconFactoryAccessingHost;
 
 class QDomElement;
 class QString;
-class QAction;
 
 namespace psiotr {
 
@@ -74,7 +72,6 @@ class PsiOtrPlugin : public QObject,
                      public ApplicationInfoAccessor,
                      public PsiAccountController,
                      public StanzaFilter,
-                     public ToolbarIconAccessor,
                      public AccountInfoAccessor,
                      public ContactInfoAccessor,
                      public IconFactoryAccessor,
@@ -84,7 +81,7 @@ class PsiOtrPlugin : public QObject,
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.PsiOtrPlugin" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin PluginInfoProvider EventCreator OptionAccessor StanzaSender ApplicationInfoAccessor
-                     PsiAccountController StanzaFilter ToolbarIconAccessor AccountInfoAccessor ContactInfoAccessor
+                     PsiAccountController StanzaFilter AccountInfoAccessor ContactInfoAccessor
                          IconFactoryAccessor EncryptionMethodAccessor ChatTabAccessor)
 
 public:
@@ -127,10 +124,6 @@ public:
     void setupGCTab(QWidget *, int, const QString &) override { }
     bool appendingChatMessage(int account, const QString &contact, QString &body, QDomElement &html,
                               bool local) override;
-
-    // ToolbarIconAccessor
-    QList<QVariantHash> getButtonParam() override;
-    QAction            *getAction(QObject *parent, int accountIndex, const QString &contact) override;
 
     // AccountInfoAccessor
     void setAccountInfoAccessingHost(AccountInfoAccessingHost *host) override;
