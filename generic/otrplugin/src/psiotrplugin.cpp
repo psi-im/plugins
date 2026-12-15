@@ -434,6 +434,54 @@ public:
             scope->deleteLater();
     }
 
+    Q_INVOKABLE void setEncryptionDiscoveryManaged(bool managed) { managedDiscovery_ = managed; }
+    bool discoveryManaged() const { return managedDiscovery_; }
+
+    Q_INVOKABLE QString encryptionDiscoveryTag(int account, const QString &jid, const QString &body) const
+    {
+        if (!plugin_->otrEnabled() || plugin_->m_otrConnection->getPolicy() != OTR_POLICY_AUTO
+            || jid.isEmpty() || body.isEmpty() || plugin_->isXep0364Peer(account, jid)
+            || plugin_->m_otrDiscoveredEndpoints.contains(endpointKey(plugin_->m_accountInfo->getId(account), jid))
+            || QcaOtr::Negotiation::whitespaceBestVersion(body.toUtf8()) != 0)
+            return {};
+        return QString::fromLatin1(QcaOtr::Negotiation::whitespaceTag());
+    }
+
+    Q_INVOKABLE void observeEncryptionDiscovery(int account, const QString &jid, const QString &body)
+    {
+        if (!plugin_->otrEnabled() || jid.isEmpty()
+            || QcaOtr::Negotiation::whitespaceBestVersion(body.toUtf8()) == 0)
+            return;
+        const auto accountId = plugin_->m_accountInfo->getId(account);
+        if (accountId.isEmpty() || accountId == QLatin1String("-1"))
+            return;
+        QString ignored;
+        plugin_->m_otrConnection->decryptMessage(accountId, jid, body, ignored);
+        plugin_->noteOtrEndpoint(accountId, jid);
+    }
+
+    Q_INVOKABLE void encryptionPeerUnavailable(int account, const QString &jid)
+    {
+        if (!plugin_->otrEnabled() || jid.isEmpty())
+            return;
+        const auto accountId = plugin_->m_accountInfo->getId(account);
+        if (accountId.isEmpty() || accountId == QLatin1String("-1"))
+            return;
+
+        cancelNegotiations(accountId, jid);
+        if (plugin_->m_optionHost->getPluginOption(OPTION_END_WHEN_OFFLINE, DEFAULT_END_WHEN_OFFLINE).toBool())
+            plugin_->m_otrConnection->expireSession(accountId, jid);
+
+        if (auto *closure = plugin_->m_onlineUsers.value(accountId).value(jid))
+            closure->updateMessageState();
+
+        const auto key = endpointKey(accountId, jid);
+        plugin_->m_otrDiscoveredEndpoints.remove(key);
+        plugin_->m_xep0364Endpoints.remove(key);
+        if (plugin_->m_encryptionHost)
+            plugin_->m_encryptionHost->encryptionMethodStateChanged(this);
+    }
+
     bool canDecrypt(int, const QDomElement &stanza) const override
     {
         if (!isDirectMessage(stanza))
@@ -611,6 +659,7 @@ private:
 
     PsiOtrPlugin               *plugin_;
     QHash<QString, Negotiation> negotiations_;
+    bool managedDiscovery_ = false;
 };
 
 PsiOtrPlugin::PsiOtrPlugin() :
@@ -1041,66 +1090,26 @@ void PsiOtrPlugin::setEventCreatingHost(EventCreatingHost *host) { m_psiEvent = 
 
 bool PsiOtrPlugin::incomingStanza(int accountIndex, const QDomElement &xml)
 {
-    if (!otrEnabled())
+    // Compatibility with older hosts only. The managed path uses typed
+    // discovery and presence events from the encryption controller.
+    if (!otrEnabled() || m_encryptionProvider->discoveryManaged())
         return false;
-
-    const QString account = m_accountInfo->getId(accountIndex);
 
     if (isDirectMessage(xml)) {
-
-        // XEP-0364 whitespace discovery is also an active negotiation signal:
-        // qca-otr starts AKE from it for Opportunistic/Always policies. Keep the
-        // original plaintext stanza visible, but feed the exact body to qca-otr.
-        const auto body    = messageBody(xml).text();
-        const auto contact = xml.attribute(QStringLiteral("from"));
-        if (!contact.isEmpty() && !m_encryptionProvider->canDecrypt(accountIndex, xml)
-            && QcaOtr::Negotiation::whitespaceBestVersion(body.toUtf8()) != 0) {
-            QString ignored;
-            m_otrConnection->decryptMessage(account, contact, body, ignored);
-            noteOtrEndpoint(account, contact);
-        }
-        return false;
+        if (!m_encryptionProvider->canDecrypt(accountIndex, xml))
+            m_encryptionProvider->observeEncryptionDiscovery(accountIndex, xml.attribute(QStringLiteral("from")),
+                                                             messageBody(xml).text());
+    } else if (xml.nodeName() == QLatin1String("presence")
+               && xml.attribute(QStringLiteral("type")) == QLatin1String("unavailable")) {
+        m_encryptionProvider->encryptionPeerUnavailable(accountIndex, xml.attribute(QStringLiteral("from")));
     }
-
-    if (xml.nodeName() != QLatin1String("presence"))
-        return false;
-
-    const QString contact = xml.attribute(QStringLiteral("from"));
-    const QString type    = xml.attribute(QStringLiteral("type"), QStringLiteral("available"));
-    if (type != QLatin1String("unavailable") || contact.isEmpty())
-        return false;
-
-    // Track the exact endpoint provided by XMPP routing. Native XMPP peers are
-    // normally full JIDs, while XEP-0100 transports may legitimately expose an
-    // online legacy-network contact as a bare JID.
-    if (m_encryptionProvider)
-        m_encryptionProvider->cancelNegotiations(account, contact);
-    if (m_optionHost->getPluginOption(OPTION_END_WHEN_OFFLINE, DEFAULT_END_WHEN_OFFLINE).toBool())
-        m_otrConnection->expireSession(account, contact);
-
-    if (m_onlineUsers.contains(account) && m_onlineUsers.value(account).contains(contact))
-        m_onlineUsers[account][contact]->updateMessageState();
-
-    const QString key = endpointKey(account, contact);
-    m_otrDiscoveredEndpoints.remove(key);
-    m_xep0364Endpoints.remove(key);
-    if (m_encryptionHost && m_encryptionProvider)
-        m_encryptionHost->encryptionMethodStateChanged(m_encryptionProvider);
-
     return false;
 }
 
 bool PsiOtrPlugin::outgoingStanza(int accountIndex, QDomElement &xml)
 {
-    // Only opportunistic discovery needs to alter an ordinary plaintext
-    // message. Manual mode must leave explicitly unencrypted sends alone.
-    if (!otrEnabled() || m_otrConnection->getPolicy() != OTR_POLICY_AUTO
-        || !isDirectMessage(xml) || m_encryptionProvider->canDecrypt(accountIndex, xml)) {
-        return false;
-    }
-    const auto contact = xml.attribute(QStringLiteral("to"));
-    if (contact.isEmpty() || isXep0364Peer(accountIndex, contact)
-        || m_otrDiscoveredEndpoints.contains(endpointKey(m_accountInfo->getId(accountIndex), contact)))
+    if (!otrEnabled() || m_encryptionProvider->discoveryManaged()
+        || !isDirectMessage(xml) || m_encryptionProvider->canDecrypt(accountIndex, xml))
         return false;
 
     auto body = messageBody(xml);
@@ -1116,16 +1125,15 @@ bool PsiOtrPlugin::outgoingStanza(int accountIndex, QDomElement &xml)
             return false;
         }
     }
-
-    if (QcaOtr::Negotiation::whitespaceBestVersion(body.text().toUtf8()) == 0) {
-        const auto discovery = QString::fromLatin1(QcaOtr::Negotiation::whitespaceTag());
-        auto       textNode  = body.firstChild();
+    const auto tag = m_encryptionProvider->encryptionDiscoveryTag(accountIndex, xml.attribute(QStringLiteral("to")),
+                                                                 body.text());
+    if (!tag.isEmpty()) {
+        auto textNode = body.firstChild();
         if (textNode.isText())
-            textNode.setNodeValue(textNode.nodeValue() + discovery);
+            textNode.setNodeValue(textNode.nodeValue() + tag);
         else
-            body.appendChild(xml.ownerDocument().createTextNode(discovery));
+            body.appendChild(xml.ownerDocument().createTextNode(tag));
     }
-
     return false;
 }
 
