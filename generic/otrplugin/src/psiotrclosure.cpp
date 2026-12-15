@@ -46,6 +46,7 @@ AuthenticationDialog::AuthenticationDialog(OtrMessaging *otrc, const QString &ac
     QDialog(parent), m_otr(otrc), m_method(METHOD_QUESTION), m_account(account), m_contact(contact), m_isSender(sender)
 {
     setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName(QStringLiteral("otrAuthenticationDialog"));
 
     m_contactName = m_otr->humanContact(m_account, m_contact);
 
@@ -266,6 +267,8 @@ void AuthenticationDialog::changeMethod(int index)
 
 void AuthenticationDialog::startAuthentication()
 {
+    if (!isEnabled() || m_otr->getMessageState(m_account, m_contact) != OTR_MESSAGESTATE_ENCRYPTED)
+        return;
     switch (m_method) {
     case METHOD_QUESTION:
         if (m_questionEdit->text().isEmpty() || m_answerEdit->text().isEmpty()) {
@@ -318,12 +321,17 @@ void AuthenticationDialog::startAuthentication()
                         + tr("Fingerprint: ") + m_fpr.fingerprintHuman + "\n\n"
                         + tr("Have you verified that this is in fact the correct fingerprint?"));
 
-            QMessageBox mb(QMessageBox::Information, tr("Confirm action"), msg, QMessageBox::Yes | QMessageBox::No,
-                           this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
-
-            m_otr->verifyFingerprint(m_fpr, mb.exec() == QMessageBox::Yes);
-
-            close();
+            auto *confirmation = new QMessageBox(QMessageBox::Information, tr("Confirm action"), msg,
+                                                 QMessageBox::Yes | QMessageBox::No, this);
+            confirmation->setAttribute(Qt::WA_DeleteOnClose);
+            connect(confirmation, &QMessageBox::finished, this, [this](int result) {
+                if (!isEnabled() || m_otr->getMessageState(m_account, m_contact) != OTR_MESSAGESTATE_ENCRYPTED)
+                    return;
+                if (result == QMessageBox::Yes || result == QMessageBox::No)
+                    m_otr->verifyFingerprint(m_fpr, result == QMessageBox::Yes);
+                close();
+            });
+            confirmation->open();
         }
 
         break;
@@ -434,9 +442,10 @@ void PsiOtrClosure::receivedSMP(const QString &question)
 
 void PsiOtrClosure::updateSMP(int progress)
 {
-    if (m_authDialog) {
+    if (m_authDialog && m_authDialog->isEnabled()) {
         m_authDialog->updateSMP(progress);
-        m_authDialog->show();
+        if (m_authDialog && m_authDialog->isEnabled())
+            m_authDialog->show();
     }
 }
 
