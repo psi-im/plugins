@@ -32,9 +32,8 @@
 #include <QDialog>
 #include <QMessageBox>
 #include <QObject>
+#include <QPointer>
 
-class QAction;
-class QMenu;
 class QComboBox;
 class QLineEdit;
 class QProgressBar;
@@ -96,8 +95,6 @@ public:
     PsiOtrClosure(const QString &account, const QString &contact, OtrMessaging *otrc);
     ~PsiOtrClosure();
     void     updateMessageState();
-    void     disable();
-    QAction *getChatDlgMenu(QObject *parent);
     bool     encrypted() const;
     void     receivedSMP(const QString &question);
     void     updateSMP(int progress);
@@ -106,24 +103,12 @@ private:
     OtrMessaging         *m_otr;
     QString               m_account;
     QString               m_contact;
-    QMenu                *m_chatDlgMenu;
-    QAction              *m_chatDlgAction;
-    QAction              *m_authenticateAction;
-    QAction              *m_sessionIdAction;
-    QAction              *m_fingerprintAction;
-    QAction              *m_startSessionAction;
-    QAction              *m_endSessionAction;
-    QObject              *m_parentWidget;
-    AuthenticationDialog *m_authDialog;
+    QPointer<AuthenticationDialog> m_authDialog;
 
 public slots:
-    void initiateSession(bool b);
-    void endSession(bool b);
-    void authenticateContact(bool b);
+    void authenticateContact(QObject *scope);
     void sessionID(bool b);
     void fingerprint(bool b);
-    void showMenu();
-    void finishAuth();
 };
 
 //-----------------------------------------------------------------------------
