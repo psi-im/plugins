@@ -37,13 +37,13 @@
 #include "psiotrclosure.h"
 #include "psiotrconfig.h"
 
-#include <QAction>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
 #include <QPointer>
 #include <QTextDocument>
 #include <QTimer>
+#include <QVariant>
 #include <algorithm>
 #include <qca-otr/negotiation.h>
 
@@ -223,6 +223,7 @@ namespace {
 } // namespace
 
 class OtrEncryptionProvider final : public QObject, public EncryptionMethodProvider {
+    Q_OBJECT
 public:
     static constexpr auto OtrNamespace = "urn:xmpp:otr:0";
 
@@ -389,6 +390,49 @@ public:
             ? QStringList { QString::fromLatin1(OtrNamespace), QString::fromLatin1(OtrRtt::Feature) } : QStringList {};
     }
     UiCapabilities uiCapabilities() const override { return Settings; }
+
+    Q_INVOKABLE QVariantList encryptionExtraActions(int account, const QString &jid, bool selected) const
+    {
+        if (!plugin_->m_enabled || jid.isEmpty())
+            return {};
+        const auto accountId = plugin_->m_accountInfo->getId(account);
+        if (accountId.isEmpty() || accountId == QLatin1String("-1"))
+            return {};
+        const bool secure = selected && plugin_->otrEnabled()
+            && plugin_->m_otrConnection->getMessageState(accountId, jid) == OTR_MESSAGESTATE_ENCRYPTED;
+        return {
+            QVariantMap { { "id", "authenticate" }, { "text", tr("Authenticate contact") },
+                          { "requiresSelected", true }, { "enabled", secure } },
+            QVariantMap { { "id", "session-id" }, { "text", tr("Show secure session ID") },
+                          { "requiresSelected", true }, { "enabled", secure } },
+            QVariantMap { { "id", "fingerprint" }, { "text", tr("Show own fingerprint") } }
+        };
+    }
+
+    Q_INVOKABLE void triggerEncryptionExtraAction(int account, const QString &jid, const QString &id, QObject *scope)
+    {
+        const auto accountId = plugin_->m_accountInfo->getId(account);
+        if (!plugin_->m_enabled || accountId.isEmpty() || accountId == QLatin1String("-1") || jid.isEmpty()) {
+            if (scope)
+                scope->deleteLater();
+            return;
+        }
+        auto &closure = plugin_->m_onlineUsers[accountId][jid];
+        if (!closure)
+            closure = new PsiOtrClosure(accountId, jid, plugin_->m_otrConnection);
+        if (id == QLatin1String("fingerprint")) {
+            closure->fingerprint(false);
+        } else if (scope && plugin_->otrEnabled() && closure->encrypted()) {
+            if (id == QLatin1String("authenticate")) {
+                closure->authenticateContact(scope);
+                return;
+            }
+            if (id == QLatin1String("session-id"))
+                closure->sessionID(false);
+        }
+        if (scope)
+            scope->deleteLater();
+    }
 
     bool canDecrypt(int, const QDomElement &stanza) const override
     {
@@ -653,7 +697,6 @@ bool PsiOtrPlugin::disable()
         for (const QString &contact : contacts) {
             if (m_onlineUsers[account][contact]->encrypted())
                 m_otrConnection->endSession(account, contact);
-            m_onlineUsers[account][contact]->disable();
             delete m_onlineUsers[account][contact];
         }
         m_onlineUsers[account].clear();
@@ -1097,23 +1140,6 @@ bool PsiOtrPlugin::appendingChatMessage(int, const QString &, QString &body, QDo
     return false;
 }
 
-QList<QVariantHash> PsiOtrPlugin::getButtonParam() { return {}; }
-
-QAction *PsiOtrPlugin::getAction(QObject *parent, int accountIndex, const QString &contactJid)
-{
-    if (!m_enabled)
-        return nullptr;
-
-    const QString account = m_accountInfo->getId(accountIndex);
-
-    // Keep exactly the endpoint JID supplied by Psi. Do not collapse a native
-    // full JID to bare, and do not reject a transport endpoint that is bare.
-    if (!m_onlineUsers.value(account).contains(contactJid))
-        m_onlineUsers[account][contactJid] = new PsiOtrClosure(account, contactJid, m_otrConnection);
-
-    return m_onlineUsers[account][contactJid]->getChatDlgMenu(parent);
-}
-
 QString PsiOtrPlugin::dataDir()
 {
     return m_applicationInfo->appCurrentProfileDir(ApplicationInfoAccessingHost::DataLocation);
@@ -1291,3 +1317,5 @@ QString PsiOtrPlugin::getAccountJidById(const QString &accountId)
 }
 
 } // namespace psiotr
+
+#include "psiotrplugin.moc"
