@@ -61,9 +61,10 @@ bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
             if (!element.firstChildElement().isNull())
                 return false;
             body = element;
-        } else {
-            // Preserve any other payload, including receipt requests, subjects,
-            // file shares and additional language-specific bodies.
+        } else if (ns != QLatin1String("urn:xmpp:sid:0") && ns != QLatin1String("urn:xmpp:hints")) {
+            // Stanza identifiers and processing hints are envelope metadata,
+            // not user content. Preserve all other payloads, including receipt
+            // requests, subjects, file shares and extra language-specific bodies.
             keyOnly = false;
         }
     }
