@@ -30,6 +30,7 @@
 #include "contactinfoaccessinghost.h"
 #include "encryptionmethodaccessinghost.h"
 #include "encryptionmethodprovider.h"
+#include <QSet>
 #include "htmlnormalizer.h"
 #include "otrrtt.h"
 #include "iconfactoryaccessinghost.h"
@@ -222,8 +223,15 @@ namespace {
 
 } // namespace
 
-class OtrEncryptionProvider final : public QObject, public EncryptionMethodProvider {
+class OtrEncryptionProvider final : public QObject, public EncryptionMethodProvider
+#ifdef PSI_ENCRYPTION_PROVIDER_EXTENSIONS_V1
+    , public EncryptionExtraActionsProvider, public EncryptionDiscoveryProvider
+#endif
+{
     Q_OBJECT
+#ifdef PSI_ENCRYPTION_PROVIDER_EXTENSIONS_V1
+    Q_INTERFACES(EncryptionExtraActionsProvider EncryptionDiscoveryProvider)
+#endif
 public:
     static constexpr auto OtrNamespace = "urn:xmpp:otr:0";
 
@@ -434,8 +442,21 @@ public:
             scope->deleteLater();
     }
 
-    Q_INVOKABLE void setEncryptionDiscoveryManaged(bool managed) { managedDiscovery_ = managed; }
-    bool discoveryManaged() const { return managedDiscovery_; }
+    // Retain the old host's handshake for builds against older Psi SDKs.
+    Q_INVOKABLE void setEncryptionDiscoveryManaged(bool managed) { legacyManagedDiscovery_ = managed; }
+#ifdef PSI_ENCRYPTION_PROVIDER_EXTENSIONS_V1
+    void setEncryptionDiscoveryManaged(int account, bool managed) override
+    {
+        if (managed)
+            managedDiscoveryAccounts_.insert(account);
+        else
+            managedDiscoveryAccounts_.remove(account);
+    }
+#endif
+    bool discoveryManaged(int account) const
+    {
+        return legacyManagedDiscovery_ || managedDiscoveryAccounts_.contains(account);
+    }
 
     Q_INVOKABLE QString encryptionDiscoveryTag(int account, const QString &jid, const QString &body) const
     {
@@ -659,7 +680,8 @@ private:
 
     PsiOtrPlugin               *plugin_;
     QHash<QString, Negotiation> negotiations_;
-    bool managedDiscovery_ = false;
+    bool legacyManagedDiscovery_ = false;
+    QSet<int> managedDiscoveryAccounts_;
 };
 
 PsiOtrPlugin::PsiOtrPlugin() :
@@ -1092,7 +1114,7 @@ bool PsiOtrPlugin::incomingStanza(int accountIndex, const QDomElement &xml)
 {
     // Compatibility with older hosts only. The managed path uses typed
     // discovery and presence events from the encryption controller.
-    if (!otrEnabled() || m_encryptionProvider->discoveryManaged())
+    if (!otrEnabled() || m_encryptionProvider->discoveryManaged(accountIndex))
         return false;
 
     if (isDirectMessage(xml)) {
@@ -1108,7 +1130,7 @@ bool PsiOtrPlugin::incomingStanza(int accountIndex, const QDomElement &xml)
 
 bool PsiOtrPlugin::outgoingStanza(int accountIndex, QDomElement &xml)
 {
-    if (!otrEnabled() || m_encryptionProvider->discoveryManaged()
+    if (!otrEnabled() || m_encryptionProvider->discoveryManaged(accountIndex)
         || !isDirectMessage(xml) || m_encryptionProvider->canDecrypt(accountIndex, xml))
         return false;
 
