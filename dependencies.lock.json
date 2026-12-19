@@ -2,15 +2,15 @@
   "schema_version": 1,
   "psi": {
     "repository": "psi-im/psi",
-    "commit": "3c7b2a748201004209ec29a94136a77ca68c4155"
+    "commit": "3ca91aaf320faa1fab02b5a476d8a813d1444b63"
   },
   "qca": {
     "repository": "psi-im/qca",
-    "tag": "v3.5.0",
-    "commit": "23b3c27cd0aa8f76f6318089ede10250fb70ad21"
+    "tag": "v3.5.2",
+    "commit": "829a5086e4847292d3532165ba94c0ca32b6e2b4"
   },
   "qt": {
-    "modern": "6.12.0",
+    "modern": "6.12.1",
     "legacy": "distribution-managed"
   }
 }
