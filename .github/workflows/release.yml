@@ -63,7 +63,7 @@ jobs:
             echo "::error::Release $RELEASE_TAG already exists; refusing overwrite"
             exit 1
           fi
-          jq -e '.schema_version == 1 and .qt.modern == "6.12.0"
+          jq -e '.schema_version == 1 and (.qt.modern | test("^6\\.12\\.[0-9]+$"))
                  and .qca.repository == "psi-im/qca"
                  and (.qca.tag | test("^v3\\.[0-9]+\\.[0-9]+$"))
                  and (.qca.commit | test("^[0-9a-f]{40}$"))' dependencies.lock.json >/dev/null
@@ -145,7 +145,7 @@ jobs:
               manifest = json.loads((root / "PLUGINS-MANIFEST.json").read_text())
               assert manifest["plugins_commit"] == source_sha, (platform, "source commit")
               assert manifest["platform"] == platform
-              assert manifest["qt"] == lock["qt"]["modern"] == "6.12.0"
+              assert manifest["qt"] == lock["qt"]["modern"]
               assert manifest["qca_tag"] == lock["qca"]["tag"]
               assert manifest["qca_commit"] == lock["qca"]["commit"]
               assert manifest["psi_api_commit"] == lock["psi"]["commit"]
@@ -171,8 +171,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cat > release-notes.md <<'NOTES'
-          Official Psi plugins built with Qt 6.12.0 for Windows x64 and
+          qt_version=$(jq -er '.qt.modern' dependencies.lock.json)
+          cat > release-notes.md <<NOTES
+          Official Psi plugins built with Qt $qt_version for Windows x64 and
           macOS arm64/x86_64. All binaries were compiled against the locked
           Psi plugin API revision and QCA release, and each archive includes
           PLUGINS-MANIFEST.json with SHA-256 hashes and source provenance.
