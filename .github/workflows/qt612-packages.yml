@@ -41,11 +41,11 @@ jobs:
           import json,os,re
           d=json.load(open("dependencies.lock.json"))
           assert d["schema_version"] == 1
-          assert d["qt"]["modern"] == "6.12.0"
+          assert re.fullmatch(r"6\.12\.\d+", d["qt"]["modern"])
           for name in ("psi","qca"):
               assert re.fullmatch("[a-f0-9]{40}", d[name]["commit"])
           with open(os.environ["GITHUB_ENV"],"a") as out:
-              for k,v in (("PSI_API_PIN",d["psi"]["commit"]),("QCA_TAG",d["qca"]["tag"]),("QCA_SHA",d["qca"]["commit"])):
+              for k,v in (("QT_VERSION",d["qt"]["modern"]),("PSI_API_PIN",d["psi"]["commit"]),("QCA_TAG",d["qca"]["tag"]),("QCA_SHA",d["qca"]["commit"])):
                   print(k+"="+v,file=out)
           PY
       - name: Checkout locked Psi Plugin API
@@ -58,7 +58,7 @@ jobs:
           test -f _psi/plugins/include/applicationinfoaccessor.h
       - uses: jurplel/install-qt-action@v4
         with:
-          version: 6.12.0
+          version: ${{ env.QT_VERSION }}
           modules: qtmultimedia
           aqtsource: ${{ runner.os == 'Windows' && 'git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b' || '' }}
           cache: true
@@ -89,7 +89,7 @@ jobs:
           (cd qca-sdk && cmake -E tar xf "../qca-download/$QCA_ASSET")
           test -f qca-sdk/lib/cmake/Qca3-qt6/Qca3-qt6Config.cmake
           test -f qca-sdk/QT-SDK-VERSION.txt
-          test "$(tr -d '\r\n' < qca-sdk/QT-SDK-VERSION.txt)" = '6.12.0'
+          test "$(tr -d '\r\n' < qca-sdk/QT-SDK-VERSION.txt)" = "$QT_VERSION"
           object="$(gh api "repos/psi-im/qca/git/ref/tags/$QCA_TAG" --jq '.object.sha')"
           if [ "$object" != "$QCA_SHA" ]; then
             test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq '.object.sha')" = "$QCA_SHA"
@@ -123,7 +123,7 @@ jobs:
           extension='.dll' if os.environ["RUNNER_OS"]=='Windows' else '.dylib'
           libs=sorted(p for p in (root/'plugins').rglob('*') if p.is_file() and p.name.endswith(extension))
           if len(libs)<20: raise SystemExit(f'Incomplete plugin package: {len(libs)} binaries')
-          data={"qt":"6.12.0","platform":os.environ['PLATFORM'],
+          data={"qt":os.environ["QT_VERSION"],"platform":os.environ['PLATFORM'],
                 "psi_api_commit":os.environ['PSI_API_PIN'],
                 "qca_tag":os.environ['QCA_TAG'],"qca_commit":os.environ['QCA_SHA'],
                 "plugins_commit":os.environ['GITHUB_SHA'],
