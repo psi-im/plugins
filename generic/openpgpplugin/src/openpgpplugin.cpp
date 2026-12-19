@@ -22,6 +22,7 @@
 #include "openpgpencryptionprovider.h"
 #include "encryptionmethodaccessinghost.h"
 #include "accountinfoaccessinghost.h"
+#include "contactinfoaccessinghost.h"
 #include "activetabaccessinghost.h"
 #include "gpgprocess.h"
 #include "model.h"
@@ -72,7 +73,6 @@ bool OpenPgpPlugin::enable()
     }
     m_provider = new OpenPgpEncryptionProvider(m_accountInfo, m_contactInfo);
     m_provider->setSettingsHosts(m_optionHost, m_accountHost);
-    m_provider->setIdentityMessaging(m_pgpMessaging);
     if (!m_encryptionHost->registerEncryptionMethod(m_provider)) {
         delete m_provider;
         m_provider = nullptr;
@@ -178,13 +178,29 @@ void OpenPgpPlugin::setStanzaSendingHost(StanzaSendingHost *host) { m_pgpMessagi
 
 bool OpenPgpPlugin::incomingStanza(int account, const QDomElement &stanza)
 {
-    // Compatibility with hosts predating the provider identity contract.
-    return m_provider && !m_provider->identityServicesManaged() && m_pgpMessaging->incomingStanza(account, stanza);
+    if (!m_provider || !m_contactInfo || !m_optionHost || stanza.tagName() != QLatin1String("message"))
+        return false;
+    const auto from = stanza.attribute(QStringLiteral("from"));
+    const auto bare = from.section(QLatin1Char('/'), 0, 0);
+    if (from.isEmpty() || m_contactInfo->isSelf(account, bare) || m_contactInfo->isPrivate(account, from)
+        || m_contactInfo->isConference(account, bare))
+        return false;
+    // Respect the same non-roster policy as normal incoming messages.
+    if (m_optionHost->getGlobalOption(QStringLiteral("options.messages.ignore-non-roster-contacts")).toBool()
+        && !m_contactInfo->inList(account, bare))
+        return false;
+    return m_pgpMessaging->incomingStanza(account, stanza);
 }
 
 bool OpenPgpPlugin::outgoingStanza(int account, QDomElement &stanza)
 {
-    return m_provider && !m_provider->identityServicesManaged() && m_pgpMessaging->outgoingStanza(account, stanza);
+    if (!m_provider || !m_contactInfo || stanza.tagName() != QLatin1String("presence"))
+        return false;
+    const auto to = stanza.attribute(QStringLiteral("to"));
+    if (!to.isEmpty() && (m_contactInfo->isConference(account, to.section(QLatin1Char('/'), 0, 0))
+                          || m_contactInfo->isPrivate(account, to)))
+        return false;
+    return m_pgpMessaging->outgoingStanza(account, stanza);
 }
 
 void OpenPgpPlugin::setPsiAccountControllingHost(PsiAccountControllingHost *host)

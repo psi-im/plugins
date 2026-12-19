@@ -44,11 +44,35 @@ bool OpenPgpMessaging::incomingStanza(int account, const QDomElement &stanza)
     const auto type = stanza.attribute(QStringLiteral("type"), QStringLiteral("normal"));
     if (stanza.tagName() != "message" || (type != "chat" && type != "normal"))
         return false;
-    return importPublicKeyMessage(account, stanza.attribute(QStringLiteral("from")),
-                                  stanza.firstChildElement(QStringLiteral("body")).text());
+    QDomElement body;
+    bool keyOnly = true;
+    for (auto element = stanza.firstChildElement(); !element.isNull(); element = element.nextSiblingElement()) {
+        const auto ns = element.namespaceURI().isEmpty() ? element.attribute(QStringLiteral("xmlns"))
+                                                         : element.namespaceURI();
+        if (ns == QLatin1String("urn:xmpp:delay") || ns == QLatin1String("jabber:x:delay")
+            || ns == QLatin1String("urn:xmpp:forward:0") || ns == QLatin1String("urn:xmpp:carbons:2")
+            || ns.startsWith(QLatin1String("urn:xmpp:mam:")) || ns == QLatin1String("urn:xmpp:message-correct:0")
+            || ns == QLatin1String("http://jabber.org/protocol/muc#user") || ns == QLatin1String("jabber:x:encrypted")
+            || ns == QLatin1String("urn:xmpp:eme:0") || ns == QLatin1String("urn:xmpp:openpgp:0")
+            || element.tagName() == QLatin1String("encrypted"))
+            return false;
+        if (element.tagName() == QLatin1String("body")
+            && (ns.isEmpty() || ns == QLatin1String("jabber:client")) && body.isNull()) {
+            if (!element.firstChildElement().isNull())
+                return false;
+            body = element;
+        } else if (ns != QLatin1String("urn:xmpp:sid:0") && ns != QLatin1String("urn:xmpp:hints")) {
+            // Stanza identifiers and processing hints are envelope metadata,
+            // not user content. Preserve all other payloads, including receipt
+            // requests, subjects, file shares and extra language-specific bodies.
+            keyOnly = false;
+        }
+    }
+    return !body.isNull() && importPublicKeyMessage(account, stanza.attribute(QStringLiteral("from")),
+                                                     body.text(), keyOnly);
 }
 
-bool OpenPgpMessaging::importPublicKeyMessage(int account, const QString &from, const QString &body)
+bool OpenPgpMessaging::importPublicKeyMessage(int account, const QString &from, const QString &body, bool keyOnly)
 {
     if (from.isEmpty() || !m_optionHost->getPluginOption("auto-import", true).toBool())
         return false;
@@ -63,8 +87,9 @@ bool OpenPgpMessaging::importPublicKeyMessage(int account, const QString &from, 
         return false;
     }
 
-    const QString key = body.mid(start, end - start + QStringLiteral("-----END PGP PUBLIC KEY BLOCK-----").size())
-        + QLatin1Char('\n');
+    const auto block = body.mid(start, end - start + QStringLiteral("-----END PGP PUBLIC KEY BLOCK-----").size());
+    const QString key = block + QLatin1Char('\n');
+    keyOnly = keyOnly && body.trimmed() == block;
 
     GpgProcess        gpg;
     const QStringList arguments { "--batch", "--import" };
@@ -89,15 +114,32 @@ bool OpenPgpMessaging::importPublicKeyMessage(int account, const QString &from, 
     m_accountHost->appendSysMsg(account, from, res);
 
     // A failed start, crash, timeout or import error must not hide the message.
-    return finished && gpg.exitStatus() == QProcess::NormalExit && gpg.exitCode() == 0
-        && m_optionHost->getPluginOption("hide-key-message", true).toBool();
+    const bool imported = finished && gpg.exitStatus() == QProcess::NormalExit && gpg.exitCode() == 0;
+    const bool consumed = keyOnly && imported && m_optionHost->getPluginOption("hide-key-message", true).toBool();
+    if (imported)
+        qDebug().noquote() << (consumed ? "OpenPGP key-only message consumed" : "OpenPGP key message preserved");
+    return consumed;
 }
 
 bool OpenPgpMessaging::outgoingStanza(int account, QDomElement &stanza)
 {
     if (stanza.tagName() != "presence")
         return false;
-    const auto signature = presenceSignature(account, stanza.firstChildElement(QStringLiteral("status")).text());
+    const auto type = stanza.attribute(QStringLiteral("type"), QStringLiteral("available"));
+    if (type != QLatin1String("available") && type != QLatin1String("unavailable"))
+        return false;
+    QString status;
+    for (auto element = stanza.firstChildElement(); !element.isNull(); element = element.nextSiblingElement()) {
+        const auto ns = element.namespaceURI().isEmpty() ? element.attribute(QStringLiteral("xmlns"))
+                                                         : element.namespaceURI();
+        // Do not sign a MUC join before the room appears in the contact list.
+        if (ns == QLatin1String("http://jabber.org/protocol/muc") || ns == QLatin1String("jabber:x:signed"))
+            return false;
+        if (element.tagName() == QLatin1String("status")
+            && (ns.isEmpty() || ns == QLatin1String("jabber:client")) && status.isNull())
+            status = element.text();
+    }
+    const auto signature = presenceSignature(account, status);
     if (signature.isNull())
         return false;
     stanza.appendChild(stanza.ownerDocument().importNode(signature, true));
