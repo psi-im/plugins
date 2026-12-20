@@ -81,18 +81,19 @@ jobs:
       - name: Set up shared osxcross image
         if: runner.os == 'Linux'
         id: sdk
-        uses: Ri0n/ci-toolkit/actions/setup-osxcross@faa2fdef3d7e771da33374dcbc32c97090942039
+        uses: Ri0n/ci-toolkit/actions/setup-osxcross@c644f194216ba854821c43c5313d703dd5e250d5
         with:
           qt-version: ${{ env.QT_VERSION }}
           qt-modules: 'qtmultimedia'
+          # Set image-ref to the validated, immutable GHCR digest after publication.
       - name: Cache macOS compiler output
         if: runner.os == 'Linux'
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: plugins-osxcross-${{ matrix.architecture }}-qt${{ env.QT_VERSION }}-${{ hashFiles('dependencies.lock.json', '.github/workflows/qt612-packages.yml') }}-${{ github.sha }}
+          key: plugins-osxcross-v2-${{ matrix.architecture }}-${{ steps.sdk.outputs.cache-key }}-${{ github.sha }}
           restore-keys: |
-            plugins-osxcross-${{ matrix.architecture }}-qt${{ env.QT_VERSION }}-${{ hashFiles('dependencies.lock.json', '.github/workflows/qt612-packages.yml') }}-
+            plugins-osxcross-v2-${{ matrix.architecture }}-${{ steps.sdk.outputs.cache-key }}-
       - name: Install the locked released QCA SDK
         shell: bash
         env:
@@ -151,6 +152,7 @@ jobs:
           mkdir -p build stage .ccache
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -e CCACHE_DIR=/work/ccache -e CCACHE_MAXSIZE=1G \
+            -e 'CCACHE_COMPILERCHECK=%compiler% --version' \
             -v "$PWD:/src:ro" -v "$PWD/build:/work/build" \
             -v "$PWD/stage:/work/stage" -v "$PWD/.ccache:/work/ccache" \
             -w /src "$IMAGE" \

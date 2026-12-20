@@ -7,6 +7,10 @@ driver=/opt/ci-toolkit/osxcross
 qca=/src/qca-sdk
 stage=/work/stage
 
+# Report this run, including failed builds, rather than historical cache totals.
+ccache --zero-stats
+trap 'ccache --show-stats || true' EXIT
+
 lipo "$qca/lib/libqca3-qt6.dylib" -verify_arch "$arch"
 OSXCROSS_EXTRA_ROOTS="$qca" OSXCROSS_SOURCE_DIR=/src \
     OSXCROSS_BUILD_DIR=/work/build \
