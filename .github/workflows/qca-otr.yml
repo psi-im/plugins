@@ -142,44 +142,24 @@ jobs:
           ctest --test-dir qca-otr-build --output-on-failure
 
   windows-qt5:
-    name: Qt 5 / Windows 7 baseline
+    name: Qt 5 / Windows 7 API baseline (MSVC)
     runs-on: windows-2022
     steps:
       - name: Checkout plugins
         uses: actions/checkout@v4
 
-      - name: Set up MSYS2 MINGW64 Qt5
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            curl
-            mingw-w64-x86_64-openssl
-            git
-            mingw-w64-x86_64-pkgconf
-
-      - name: Restore signed archived MINGW64 Qt5 base
-        shell: msys2 {0}
+      - name: Load locked native Qt5 SDK
+        id: qt5-lock
+        shell: pwsh
         run: |
-          set -euo pipefail
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          package=mingw-w64-x86_64-qt5-base-5.15.19+kde+r96-4-any.pkg.tar.zst
-          base=https://repo.msys2.org/mingw/mingw64
-          for name in "$package" "$package.sig"; do
-            curl --fail --location --show-error --silent --retry 3 "$base/$name" -o "$work/$name"
-          done
-          awk '
-            /^\[options\]/ { print; print "LocalFileSigLevel = Required TrustedOnly"; in_options = 1; next }
-            /^\[/ { in_options = 0 }
-            in_options && /^[[:space:]]*#?[[:space:]]*LocalFileSigLevel[[:space:]]*=/ { next }
-            { print }
-          ' /etc/pacman.conf > "$work/pacman.conf"
-          pacman --config "$work/pacman.conf" --noconfirm -U --needed "$work/$package"
+          $lock = (Get-Content dependencies.lock.json -Raw | ConvertFrom-Json).windows_qt5_sdk
+          "url=$($lock.url)" >> $env:GITHUB_OUTPUT
+          "sha256=$($lock.sha256)" >> $env:GITHUB_OUTPUT
+      - name: Set up native MSVC Qt5 SDK
+        uses: Ri0n/ci-toolkit/actions/setup-windows-qt5@e2d27f84c867e4acba887adee7b74f933dd6aa17
+        with:
+          archive-url: ${{ steps.qt5-lock.outputs.url }}
+          sha256: ${{ steps.qt5-lock.outputs.sha256 }}
 
       - name: Resolve locked QCA release
         shell: pwsh
@@ -189,43 +169,58 @@ jobs:
           "QCA_COMMIT=$($lock.commit)" >> $env:GITHUB_ENV
 
       - name: Build QCA3 Qt5 SDK
-        shell: msys2 {0}
+        shell: pwsh
         run: |
-          set -euo pipefail
-          # Build the locked release against the current MinGW/OpenSSL runtime.
-          git clone --depth 1 --branch "$QCA_TAG" https://github.com/psi-im/qca.git qca
-          test "$(git -C qca rev-parse HEAD)" = "$QCA_COMMIT"
-          cmake -S qca -B qca-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/qca-sdk" \
-            -DCMAKE_C_FLAGS='-D_WIN32_WINNT=0x0601 -DWINVER=0x0601' \
-            -DCMAKE_CXX_FLAGS='-D_WIN32_WINNT=0x0601 -DWINVER=0x0601' \
-            -DBUILD_WITH_QT6=OFF -DBUILD_SHARED_LIBS=ON \
-            -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DBUILD_PLUGINS=ossl \
+          # Build the locked release against the same MSVC Qt5 and OpenSSL SDK.
+          git clone --depth 1 --branch $env:QCA_TAG https://github.com/psi-im/qca.git qca
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (& git -C qca rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:QCA_COMMIT) { throw 'QCA release tag does not match dependency lock' }
+          cmake -S qca -B qca-build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$pwd/qca-sdk" `
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+            "-DCMAKE_C_FLAGS=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
+            "-DCMAKE_CXX_FLAGS=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;$env:OPENSSL_ROOT_DIR" `
+            "-DQt5_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt5" `
+            "-DOPENSSL_ROOT_DIR=$env:OPENSSL_ROOT_DIR" `
+            -DBUILD_WITH_QT6=OFF -DBUILD_SHARED_LIBS=ON `
+            -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DBUILD_PLUGINS=ossl `
             -DLOAD_SHARED_PLUGINS=ON -DQCA_SUFFIX=qt5 -DUSE_RELATIVE_PATHS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build qca-build --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install qca-build
-          plugin="$(find qca-sdk -type f -iname '*qca-ossl*.dll' -print -quit)"
-          test -n "$plugin"
-          objdump -p "$plugin" | grep 'DLL Name:'
-          echo "QCA_PLUGIN_PATH=$(cygpath -aw "$(dirname "$(dirname "$plugin")")")" >> "$GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $plugin = Get-ChildItem qca-sdk -Recurse -File -Filter '*qca-ossl*.dll' | Select-Object -First 1
+          if (-not $plugin) { throw 'qca-ossl DLL missing' }
+          $imports = (& dumpbin.exe /DEPENDENTS $plugin.FullName | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $imports -match '(?i)(libgcc|libstdc\+\+|vcruntime\d+d\.dll|msvcp\d+d\.dll)') {
+            throw 'Unexpected QCA runtime dependencies'
+          }
+          Write-Host $imports
+          "QCA_PLUGIN_PATH=$(Split-Path -Parent (Split-Path -Parent $plugin.FullName))" >> $env:GITHUB_ENV
 
       - name: Build and run qca-otr native tests
-        shell: msys2 {0}
+        shell: pwsh
+        env:
+          QT_FORCE_STDERR_LOGGING: "1"
+          QT_DEBUG_PLUGINS: "1"
         run: |
-          set -euo pipefail
-          export PATH="$PWD/qca-sdk/bin:$PATH"
-          export QT_FORCE_STDERR_LOGGING=1
-          export QT_DEBUG_PLUGINS=1
-          cmake -S generic/otrplugin/qca-otr -B qca-otr-build -G Ninja \
-            -DQT_DEFAULT_MAJOR_VERSION=5 \
-            -DCMAKE_CXX_FLAGS='-D_WIN32_WINNT=0x0601 -DWINVER=0x0601' \
-            -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF \
-            -DCMAKE_BUILD_TYPE=Release \
-            "-DCMAKE_PREFIX_PATH=$PWD/qca-sdk;/mingw64" \
-            "-DQca3-qt5_DIR=$PWD/qca-sdk/lib/cmake/Qca3-qt5"
+          $env:PATH = "$pwd/qca-sdk/bin;$env:PATH"
+          cmake -S generic/otrplugin/qca-otr -B qca-otr-build -G Ninja `
+            -DQT_DEFAULT_MAJOR_VERSION=5 -DCMAKE_CXX_COMPILER=cl `
+            "-DCMAKE_CXX_FLAGS=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
+            -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_PREFIX_PATH=$pwd/qca-sdk;$env:QT_ROOT_DIR;$env:OPENSSL_ROOT_DIR" `
+            "-DQt5_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt5" `
+            "-DQca3-qt5_DIR=$pwd/qca-sdk/lib/cmake/Qca3-qt5"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build qca-otr-build --parallel 2
-          ctest --test-dir qca-otr-build --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir qca-otr-build --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-native:
     name: Qt 6 / Windows native CNG only
