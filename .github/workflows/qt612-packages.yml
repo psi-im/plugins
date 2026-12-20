@@ -1,6 +1,12 @@
 name: Qt 6.12 plugin packages
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact plugin source commit to package
+        required: true
+        type: string
   pull_request:
     paths:
       - '.github/workflows/qt612-packages.yml'
@@ -38,7 +44,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: 1
+          persist-credentials: false
+      - name: Verify immutable source
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
       - name: Verify and export dependency lock
         shell: bash
         run: |
@@ -91,7 +108,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: plugins-osxcross-v2-${{ matrix.architecture }}-${{ steps.sdk.outputs.cache-key }}-${{ github.sha }}
+          key: plugins-osxcross-v2-${{ matrix.architecture }}-${{ steps.sdk.outputs.cache-key }}-${{ inputs.source_sha || github.sha }}
           restore-keys: |
             plugins-osxcross-v2-${{ matrix.architecture }}-${{ steps.sdk.outputs.cache-key }}-
       - name: Install the locked released QCA SDK
@@ -172,7 +189,7 @@ jobs:
           data={"qt":os.environ["QT_VERSION"],"platform":os.environ['PLATFORM'],
                 "psi_api_commit":os.environ['PSI_API_PIN'],
                 "qca_tag":os.environ['QCA_TAG'],"qca_commit":os.environ['QCA_SHA'],
-                "plugins_commit":os.environ['GITHUB_SHA'],
+                "plugins_commit":os.environ['SOURCE_SHA'],
                 "files":{p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in libs}}
           (root/'PLUGINS-MANIFEST.json').write_text(json.dumps(data,indent=2)+"\n")
           print(f"Verified {len(libs)} plugins for {data['platform']}")
