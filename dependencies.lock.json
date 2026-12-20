@@ -2,12 +2,12 @@
   "schema_version": 1,
   "psi": {
     "repository": "psi-im/psi",
-    "commit": "ea070e8145b961f7a2e3ad3461c3879e0fe09908"
+    "commit": "73801df473e863144e03b1aef9e39e122dfc52d3"
   },
   "qca": {
     "repository": "psi-im/qca",
-    "tag": "v3.5.2",
-    "commit": "829a5086e4847292d3532165ba94c0ca32b6e2b4"
+    "tag": "v3.5.3",
+    "commit": "9640eb2b292959c3e8f1ade372fc6b0293ec73a7"
   },
   "qt": {
     "modern": "6.12.1",
@@ -17,7 +17,6 @@
     "version": "5.15.19",
     "toolset": "14.29",
     "url": "https://github.com/Ri0n/ci-toolkit/releases/download/windows-qt5-sdk-5.15.19-kde-msvc142-x64-r1/qt-5.15.19-kde-msvc142-x64-win7-sdk.zip",
-    "sha256": "25fed8dc06f05ce7f592efab7d26080e2b0732af3204ef1eec2cee24982a8c3c",
-    "qca_ci_commit": "e4ff1bb8b669e0f0707d6d052e19a7bab9b9903d"
+    "sha256": "25fed8dc06f05ce7f592efab7d26080e2b0732af3204ef1eec2cee24982a8c3c"
   }
 }
