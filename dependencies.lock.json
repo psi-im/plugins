@@ -2,7 +2,7 @@
   "schema_version": 1,
   "psi": {
     "repository": "psi-im/psi",
-    "commit": "73801df473e863144e03b1aef9e39e122dfc52d3"
+    "commit": "e1edb29461f79e1f10ec03f0d261cce62780e1b1"
   },
   "qca": {
     "repository": "psi-im/qca",
