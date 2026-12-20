@@ -5,18 +5,21 @@ on:
     paths:
       - '.github/workflows/qt612-packages.yml'
       - 'dependencies.lock.json'
+      - '.github/scripts/build-macos-plugins.sh'
       - 'generic/**'
   push:
     branches: [master]
     paths:
       - '.github/workflows/qt612-packages.yml'
       - 'dependencies.lock.json'
+      - '.github/scripts/build-macos-plugins.sh'
 permissions:
   contents: read
 jobs:
   packages:
     name: Plugins ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -25,10 +28,12 @@ jobs:
             runner: windows-2022
             qca_asset: qca3-qt6-windows-x64.zip
           - platform: macos-arm64
-            runner: macos-15
+            runner: ubuntu-24.04
+            architecture: arm64
             qca_asset: qca3-qt6-macos-arm64.zip
           - platform: macos-x86_64
-            runner: macos-15-intel
+            runner: ubuntu-24.04
+            architecture: x86_64
             qca_asset: qca3-qt6-macos-x86_64.zip
     steps:
       - uses: actions/checkout@v4
@@ -57,10 +62,11 @@ jobs:
           test "$(git -C _psi rev-parse HEAD)" = "$PSI_API_PIN"
           test -f _psi/plugins/include/applicationinfoaccessor.h
       - uses: jurplel/install-qt-action@v4
+        if: runner.os == 'Windows'
         with:
           version: ${{ env.QT_VERSION }}
           modules: qtmultimedia
-          aqtsource: ${{ runner.os == 'Windows' && 'git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b' || '' }}
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b
           cache: true
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
@@ -72,10 +78,21 @@ jobs:
         run: |
           choco install ninja --no-progress -y
           if ($LASTEXITCODE -ne 0) { throw 'Ninja installation failed' }
-      - name: Install macOS tooling
-        if: runner.os == 'macOS'
-        shell: bash
-        run: brew install cmake ninja
+      - name: Set up shared osxcross image
+        if: runner.os == 'Linux'
+        id: sdk
+        uses: Ri0n/ci-toolkit/actions/setup-osxcross@faa2fdef3d7e771da33374dcbc32c97090942039
+        with:
+          qt-version: ${{ env.QT_VERSION }}
+          qt-modules: 'qtmultimedia'
+      - name: Cache macOS compiler output
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: plugins-osxcross-${{ matrix.architecture }}-qt${{ env.QT_VERSION }}-${{ hashFiles('dependencies.lock.json', '.github/workflows/qt612-packages.yml') }}-${{ github.sha }}
+          restore-keys: |
+            plugins-osxcross-${{ matrix.architecture }}-qt${{ env.QT_VERSION }}-${{ hashFiles('dependencies.lock.json', '.github/workflows/qt612-packages.yml') }}-
       - name: Install the locked released QCA SDK
         shell: bash
         env:
@@ -94,7 +111,8 @@ jobs:
           if [ "$object" != "$QCA_SHA" ]; then
             test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq '.object.sha')" = "$QCA_SHA"
           fi
-      - name: Build and stage official plugins
+      - name: Build and stage official Windows plugins
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -111,7 +129,33 @@ jobs:
             -DQT_DEFAULT_MAJOR_VERSION=6
           cmake --build build --parallel 3
           cmake --install build
-      - name: Audit plugin DLLs and record manifest
+      - name: Cross-build and audit macOS plugins
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          IMAGE: ${{ steps.sdk.outputs.image }}
+          ARCH: ${{ matrix.architecture }}
+          MACOS_DEPLOYMENT_TARGET: '14.4'
+        run: |
+          set -euo pipefail
+          # The released SDK may contain only the versioned dylib after ZIP
+          # extraction. Restore/verify the same aliases as the Psi consumer.
+          versioned="libqca3-qt6.${QCA_TAG#v}.dylib"
+          test -s "qca-sdk/lib/$versioned"
+          for alias in libqca3-qt6.3.dylib libqca3-qt6.dylib; do
+            if [[ ! -e "qca-sdk/lib/$alias" ]]; then
+              ln -s "$versioned" "qca-sdk/lib/$alias"
+            fi
+            cmp "qca-sdk/lib/$versioned" "qca-sdk/lib/$alias"
+          done
+          mkdir -p build stage .ccache
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e CCACHE_DIR=/work/ccache -e CCACHE_MAXSIZE=1G \
+            -v "$PWD:/src:ro" -v "$PWD/build:/work/build" \
+            -v "$PWD/stage:/work/stage" -v "$PWD/.ccache:/work/ccache" \
+            -w /src "$IMAGE" \
+            bash /src/.github/scripts/build-macos-plugins.sh "$ARCH" "$MACOS_DEPLOYMENT_TARGET"
+      - name: Audit plugin libraries and record manifest
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -120,7 +164,7 @@ jobs:
           import os,json,hashlib
           from pathlib import Path
           root=Path('stage')
-          extension='.dll' if os.environ["RUNNER_OS"]=='Windows' else '.dylib'
+          extension='.dll' if os.environ['PLATFORM']=='windows-x64' else '.dylib'
           libs=sorted(p for p in (root/'plugins').rglob('*') if p.is_file() and p.name.endswith(extension))
           if len(libs)<20: raise SystemExit(f'Incomplete plugin package: {len(libs)} binaries')
           data={"qt":os.environ["QT_VERSION"],"platform":os.environ['PLATFORM'],
