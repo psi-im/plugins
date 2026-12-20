@@ -1,6 +1,9 @@
 name: Official plugins release
 on:
   create:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -9,26 +12,30 @@ on:
         type: string
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
+
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/')) && 'plugins-release' || format('plugins-release-check-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  gate:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/'))
-    concurrency:
-      group: plugins-release
-      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    outputs:
+      source_sha: ${{ steps.verify.outputs.source_sha }}
+      release_tag: ${{ steps.verify.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify tagged sources and dependency lock
+        id: verify
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,6 +45,8 @@ jobs:
           RELEASE_TAG="$INPUT_TAG"
           if [[ "$GITHUB_EVENT_NAME" == create ]]; then
             RELEASE_TAG="${GITHUB_REF_NAME#release/}"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            RELEASE_TAG=0.0.0
           fi
           [[ "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::Expected a version tag such as 1.6 or 1.6.2"; exit 1; }
           git fetch --force --tags
@@ -45,13 +54,13 @@ jobs:
             source_sha="$GITHUB_SHA"
             test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$source_sha"
             test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$source_sha"
-            source_ref="$GITHUB_REF_NAME"
             if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
               test "$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")" = "$source_sha"
             fi
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            source_sha="$GITHUB_SHA"
           else
             source_sha=$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")
-            source_ref="$RELEASE_TAG"
           fi
           test "$(git rev-parse HEAD)" = "$source_sha"
           if [[ "$RELEASE_TAG" == 1.6 ]]; then
@@ -59,9 +68,12 @@ jobs:
               echo "::error::plugins 1.6 must reference the fully-tested PR #152 merge"; exit 1;
             }
           fi
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "::error::Release $RELEASE_TAG already exists; refusing overwrite"
-            exit 1
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+            if grep -Fxq "$RELEASE_TAG" <<< "$existing"; then
+              echo "::error::Release $RELEASE_TAG already exists; refusing overwrite"
+              exit 1
+            fi
           fi
           jq -e '.schema_version == 1 and (.qt.modern | test("^6\\.12\\.[0-9]+$"))
                  and .qca.repository == "psi-im/qca"
@@ -73,57 +85,40 @@ jobs:
           if [[ "$object" != "$qca_sha" ]]; then
             test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq .object.sha)" = "$qca_sha"
           fi
-          echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=$source_ref" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Package tagged sources with the existing Qt 6.12 matrix
-        id: packaging
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          workflow=qt612-packages.yml
-          baseline=$(gh run list --workflow "$workflow" --limit 50 --json databaseId |
-            jq '[.[].databaseId] | max // 0')
-          gh workflow run "$workflow" --ref "$SOURCE_REF"
-          run_id=""
-          for _ in {1..36}; do
-            sleep 5
-            run_id=$(gh run list --workflow "$workflow" --limit 50 \
-              --json databaseId,event,headSha |
-              jq -r --arg sha "$SOURCE_SHA" --argjson baseline "$baseline" '
-                [.[] | select(.databaseId > $baseline and .event == "workflow_dispatch"
-                              and .headSha == $sha)] | sort_by(.databaseId) | last |
-                .databaseId // empty')
-            [[ -n "$run_id" ]] && break
-          done
-          [[ -n "$run_id" ]] || { echo "::error::Tagged packaging run did not appear"; exit 1; }
-          echo "Packaging run: $run_id"
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          while true; do
-            status=$(gh run view "$run_id" --json status --jq .status)
-            [[ "$status" == completed ]] && break
-            sleep 30
-          done
-          conclusion=$(gh run view "$run_id" --json conclusion --jq .conclusion)
-          [[ "$conclusion" == success ]] || {
-            echo "::error::Packaging run $run_id finished with $conclusion"
-            exit 1
-          }
+  packages:
+    needs: gate
+    uses: ./.github/workflows/qt612-packages.yml
+    with:
+      source_sha: ${{ needs.gate.outputs.source_sha }}
 
-      - name: Download required SDK-compatible plugin artifacts
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ steps.packaging.outputs.run_id }}
-        run: |
-          set -euo pipefail
-          for platform in windows-x64 macos-arm64 macos-x86_64; do
-            gh run download "$RUN_ID" --name "plugins-qt612-$platform" --dir "staged/$platform"
-            test -s "staged/$platform/PLUGINS-MANIFEST.json"
-          done
+  verify:
+    needs: [gate, packages]
+    runs-on: ubuntu-24.04
+    env:
+      SOURCE_SHA: ${{ needs.gate.outputs.source_sha }}
+      RELEASE_TAG: ${{ needs.gate.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.source_sha }}
+          persist-credentials: false
+      - name: Verify exact source for manifest validation
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins-qt612-windows-x64
+          path: staged/windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins-qt612-macos-arm64
+          path: staged/macos-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins-qt612-macos-x86_64
+          path: staged/macos-x86_64
 
       - name: Verify package provenance and build release archives
         shell: bash
@@ -165,6 +160,45 @@ jobs:
           PY
           (cd release-assets && sha256sum *.zip > SHA256SUMS.txt)
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugins-verified-release
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    needs: [gate, verify]
+    if: github.event_name == 'create' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      SOURCE_SHA: ${{ needs.gate.outputs.source_sha }}
+      RELEASE_TAG: ${{ needs.gate.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.source_sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins-verified-release
+          path: release-assets
+      - name: Recheck release source and archive checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          ! grep -Fxq "$RELEASE_TAG" <<< "$existing" || exit 1
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$SOURCE_SHA"
+          else
+            test "$(git rev-list -n1 "refs/tags/$RELEASE_TAG")" = "$SOURCE_SHA"
+          fi
+
       - name: Publish complete release
         shell: bash
         env:
@@ -183,8 +217,8 @@ jobs:
           plugin packaging are not included.
           NOTES
           # Tag only after the complete matrix and provenance checks pass.
+          git fetch --tags origin
           if [[ "$GITHUB_EVENT_NAME" == create ]]; then
-            git fetch --tags origin
             if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
               test "$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")" = "$SOURCE_SHA"
             else
@@ -192,6 +226,7 @@ jobs:
               git push origin "refs/tags/$RELEASE_TAG"
             fi
           fi
+          test "$(git rev-list -n1 "refs/tags/$RELEASE_TAG")" = "$SOURCE_SHA"
           gh release create "$RELEASE_TAG" release-assets/*.zip release-assets/SHA256SUMS.txt \
             --verify-tag --title "Psi plugins $RELEASE_TAG (Qt 6.12)" \
             --notes-file release-notes.md
