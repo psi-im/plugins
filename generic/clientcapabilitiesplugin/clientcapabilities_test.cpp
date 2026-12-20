@@ -19,13 +19,22 @@
 #include <QPluginLoader>
 #include <QPointer>
 #include <QPushButton>
+#include <QSet>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QtTest>
 
-class FakeHost : public ContactCapabilitiesAccessingHost, public ContactInfoAccessingHost, public AccountInfoAccessingHost {
+class FakeHost : public QObject, public ContactCapabilitiesAccessingHost, public ContactInfoAccessingHost,
+                 public AccountInfoAccessingHost {
+    Q_OBJECT
+
 public:
     QStringList resourceCalls;
     mutable QStringList capsCalls;
+    QStringList requests;
+    QStringList networkRequests;
+    QSet<QString> requestable;
+    QSet<QString> inFlight;
     QMap<QString, QStringList> caps;
     QMap<int, QString> ids { { 1, QStringLiteral("account-a") }, { 2, QStringLiteral("account-b") } };
 
@@ -43,6 +52,34 @@ public:
         features = it.value();
         return true;
     }
+
+    QMetaObject::Connection requestContactCapabilities(int account, const QString &jid, QObject *context,
+                                                       Completion completion) override
+    {
+        const auto k = key(account, jid);
+        requests.append(k);
+        if (!requestable.contains(k) || caps.contains(k))
+            return {};
+        if (!inFlight.contains(k)) {
+            inFlight.insert(k);
+            networkRequests.append(k);
+        }
+        return connect(this, &FakeHost::resolved, context,
+                       [k, completion](const QString &target, bool available, const QStringList &features) {
+                           if (target == k)
+                               completion(available, features);
+                       });
+    }
+
+    void finish(const QString &target, bool available, const QStringList &features = {})
+    {
+        inFlight.remove(target);
+        if (available)
+            caps.insert(target, features);
+        emit resolved(target, available, features);
+    }
+
+    int watchers() const { return receivers(SIGNAL(resolved(QString,bool,QStringList))); }
 
     QStringList resources(int account, const QString &jid) override
     {
@@ -78,6 +115,9 @@ public:
     int findOnlineAccountForContact(const QString &) const override { return -1; }
     QString getPgpKey(int) override { return {}; }
     QMap<QString, QString> getKnownPgpKeys(int) override { return {}; }
+
+signals:
+    void resolved(const QString &target, bool available, const QStringList &features);
 };
 
 class ClientCapabilitiesTest : public QObject {
@@ -99,6 +139,7 @@ private slots:
         const QString jid = QStringLiteral("peer@example.org");
         const QString desktop = jid + QStringLiteral("/desktop");
         const QString mobile = jid + QStringLiteral("/mobile");
+        const QString unknown = jid + QStringLiteral("/unknown");
         const QString occupant = QStringLiteral("room@example.org/Nick/with/slashes");
         const QString vendor = QStringLiteral("urn:vendor:unknown:<example>");
         host.caps.insert(host.key(1, desktop),
@@ -106,7 +147,8 @@ private slots:
                            QStringLiteral("urn:xmpp:avatar:metadata+notify") });
         host.caps.insert(host.key(1, mobile), {});
         host.caps.insert(host.key(2, desktop), { QStringLiteral("urn:xmpp:ping") });
-        host.caps.insert(host.key(1, occupant), { QStringLiteral("urn:xmpp:omemo:2") });
+        host.requestable.insert(host.key(1, unknown));
+        host.requestable.insert(host.key(1, occupant));
 
         QPluginLoader loader(QString::fromLocal8Bit(qgetenv("CAPS_VIEWER_PLUGIN")));
         loader.setLoadHints(QLibrary::LoadHints());
@@ -141,11 +183,13 @@ private slots:
         auto *table = window->findChild<QTreeWidget *>(QStringLiteral("capabilitiesTable"));
         auto *search = window->findChild<QLineEdit *>(QStringLiteral("capabilitiesSearch"));
         auto *copy = window->findChild<QPushButton *>(QStringLiteral("capabilitiesCopy"));
-        QVERIFY(resources && status && table && search && copy);
+        auto *refresh = window->findChild<QPushButton *>(QStringLiteral("capabilitiesRefresh"));
+        auto *timeout = window->findChild<QTimer *>(QStringLiteral("capabilitiesTimeout"));
+        QVERIFY(resources && status && table && search && copy && refresh && timeout);
         QCOMPARE(resources->count(), 3);
         QCOMPARE(resources->currentText(), desktop);
-        QCOMPARE(host.capsCalls, (QStringList { host.key(1, desktop), host.key(1, mobile),
-                                               host.key(1, jid + QStringLiteral("/unknown")) }));
+        QCOMPARE(host.capsCalls, (QStringList { host.key(1, desktop) }));
+        QVERIFY(host.requests.isEmpty()); // No discovery for a cache hit or unselected resources.
         QCOMPARE(table->topLevelItemCount(), 3);
 
         search->setText(QStringLiteral("XEP-0184"));
@@ -185,10 +229,69 @@ private slots:
         resources->setCurrentIndex(resources->findText(mobile));
         QCOMPARE(table->topLevelItemCount(), 0);
         QCOMPARE(status->text(), QStringLiteral("No features advertised."));
-        resources->setCurrentIndex(resources->findText(jid + QStringLiteral("/unknown")));
+        QVERIFY(host.requests.isEmpty()); // A known empty list is also a cache hit.
+        resources->setCurrentIndex(resources->findText(unknown));
         QCOMPARE(table->topLevelItemCount(), 0);
+        QCOMPARE(status->text(), QStringLiteral("Requesting capabilities..."));
+        QCOMPARE(host.requests, (QStringList { host.key(1, unknown) }));
+        QCOMPARE(host.watchers(), 1);
+        QVERIFY(!refresh->isEnabled());
+        QVERIFY(timeout->isActive());
+
+        // A response for another resource must not populate this selection.
+        host.finish(host.key(2, unknown), true, { QStringLiteral("urn:xmpp:ping") });
+        QCOMPARE(table->topLevelItemCount(), 0);
+        QCOMPARE(status->text(), QStringLiteral("Requesting capabilities..."));
+
+        // Switching stops the wait without cancelling a shared Iris request.
+        resources->setCurrentIndex(resources->findText(mobile));
+        QCOMPARE(status->text(), QStringLiteral("No features advertised."));
+        QCOMPARE(host.watchers(), 0);
+        QVERIFY(!timeout->isActive());
+        QVERIFY(refresh->isEnabled());
+
+        resources->setCurrentIndex(resources->findText(unknown));
+        QCOMPARE(host.requests.size(), 2);
+        QCOMPARE(host.networkRequests.size(), 1); // Join the same in-flight request.
+        host.finish(host.key(1, unknown), true, { QStringLiteral("urn:xmpp:ping") });
+        QCOMPARE(table->topLevelItemCount(), 1);
+        QCOMPARE(table->topLevelItem(0)->text(2), QStringLiteral("urn:xmpp:ping"));
+        QCOMPARE(host.watchers(), 0);
+        QVERIFY(refresh->isEnabled());
+
+        // Explicit Refresh reads the current cache for this resource only.
+        host.caps[host.key(1, unknown)] = QStringList { QStringLiteral("urn:xmpp:receipts") };
+        refresh->click();
+        QCOMPARE(table->topLevelItem(0)->text(2), QStringLiteral("urn:xmpp:receipts"));
+        QCOMPARE(host.requests.size(), 2);
+
+        // Refresh on a miss requests discovery again; a changed announcement,
+        // timeout, or missing advertised caps must not leave the UI waiting.
+        host.caps.remove(host.key(1, unknown));
+        refresh->click();
+        QCOMPARE(host.networkRequests.size(), 2);
+        host.finish(host.key(1, unknown), false);
+        QCOMPARE(host.watchers(), 0);
+        QVERIFY(refresh->isEnabled());
+        QCOMPARE(status->text(), QStringLiteral("The capabilities announcement changed. Use Refresh to try again."));
+
+        refresh->click();
+        QCOMPARE(host.watchers(), 1);
+        QVERIFY(QMetaObject::invokeMethod(timeout, "timeout", Qt::DirectConnection));
+        QCOMPARE(host.watchers(), 0);
+        QVERIFY(refresh->isEnabled());
+        QCOMPARE(status->text(), QStringLiteral("No verified response yet. Use Refresh to try again."));
+        host.finish(host.key(1, unknown), true, {});
+        QCOMPARE(status->text(), QStringLiteral("No verified response yet. Use Refresh to try again."));
+        refresh->click();
+        QCOMPARE(status->text(), QStringLiteral("No features advertised."));
+
+        host.caps.remove(host.key(1, unknown));
+        host.requestable.remove(host.key(1, unknown));
+        refresh->click();
         QCOMPARE(status->text(), QStringLiteral("No verified capabilities available in the cache."));
-        QCOMPARE(host.capsCalls.size(), 3); // Changing selection never re-queries.
+        QCOMPARE(host.watchers(), 0);
+        QVERIFY(refresh->isEnabled());
 
         QVERIFY(plugin->disable());
         QVERIFY(window.isNull());
@@ -213,6 +316,7 @@ private slots:
         QVERIFY(plugin->enable());
         host.resourceCalls.clear();
         host.capsCalls.clear();
+        host.requests.clear();
         QPointer<QAction> muc = mucMenu->getMucOccupantAction(&parent, 1, occupant);
         QVERIFY(muc);
         muc->trigger();
@@ -220,9 +324,47 @@ private slots:
         QVERIFY(window);
         QVERIFY(host.resourceCalls.isEmpty());
         QCOMPARE(host.capsCalls, (QStringList { host.key(1, occupant) }));
+        QCOMPARE(host.requests, (QStringList { host.key(1, occupant) }));
+        QCOMPARE(host.watchers(), 1); // A MUC cache miss starts automatically on opening.
+        status = window->findChild<QLabel *>(QStringLiteral("capabilitiesStatus"));
+        table = window->findChild<QTreeWidget *>(QStringLiteral("capabilitiesTable"));
+        refresh = window->findChild<QPushButton *>(QStringLiteral("capabilitiesRefresh"));
+        QVERIFY(status && table && refresh);
+        QCOMPARE(status->text(), QStringLiteral("Requesting capabilities..."));
+        host.finish(host.key(1, occupant), true, { QStringLiteral("urn:xmpp:omemo:2") });
+        QCOMPARE(table->topLevelItemCount(), 1);
+        QCOMPARE(table->topLevelItem(0)->text(2), QStringLiteral("urn:xmpp:omemo:2"));
+        host.caps.remove(host.key(1, occupant));
+        refresh->click();
+        QCOMPARE(host.watchers(), 1);
         QVERIFY(plugin->disable());
         QVERIFY(window.isNull());
         QVERIFY(muc.isNull());
+        QCOMPARE(host.watchers(), 0);
+        host.finish(host.key(1, occupant), true, {});
+
+
+        QVERIFY(plugin->enable());
+        // Do not let an outstanding request from a deleted or replaced account
+        // update the new account's window.
+        host.caps.remove(host.key(1, occupant));
+        QPointer<QAction> changedAccount = mucMenu->getMucOccupantAction(&parent, 1, occupant);
+        QVERIFY(changedAccount);
+        changedAccount->trigger();
+        window = dialog();
+        QVERIFY(window);
+        QCOMPARE(host.watchers(), 1);
+        host.ids[1] = QStringLiteral("replacement-account");
+        host.finish(host.key(1, occupant), true, { QStringLiteral("urn:xmpp:ping") });
+        status = window->findChild<QLabel *>(QStringLiteral("capabilitiesStatus"));
+        table = window->findChild<QTreeWidget *>(QStringLiteral("capabilitiesTable"));
+        QVERIFY(status && table);
+        QCOMPARE(status->text(), QStringLiteral("The account is no longer available."));
+        QCOMPARE(table->topLevelItemCount(), 0);
+        QCOMPARE(host.watchers(), 0);
+        QVERIFY(plugin->disable());
+        QVERIFY(window.isNull());
+        host.ids[1] = QStringLiteral("account-a");
 
         QVERIFY(plugin->enable());
         QPointer<QAction> stale = menu->getContactAction(&parent, 1, jid);

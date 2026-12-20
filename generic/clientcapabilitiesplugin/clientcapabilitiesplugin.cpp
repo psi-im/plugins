@@ -21,6 +21,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QShortcut>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -137,19 +138,16 @@ const FeatureDescription *describe(const QString &ns)
     return nullptr;
 }
 
-struct Snapshot {
-    QString     jid;
-    bool        available = false;
-    QStringList features;
-};
-
 } // namespace
 
 class CapabilitiesDialog : public QDialog {
     Q_OBJECT
 
 public:
-    CapabilitiesDialog(const QString &account, const QList<Snapshot> &snapshots) : snapshots_(snapshots)
+    CapabilitiesDialog(const QStringList &endpoints, int account, AccountInfoAccessingHost *accounts,
+                       ContactCapabilitiesAccessingHost *capabilities) :
+        account_(account), accounts_(accounts), capabilities_(capabilities), accountId_(accounts->getId(account)),
+        accountJid_(accounts->getJid(account))
     {
         setAttribute(Qt::WA_DeleteOnClose);
         setObjectName(QStringLiteral("clientCapabilitiesDialog"));
@@ -159,14 +157,16 @@ public:
         auto *layout = new QVBoxLayout(this);
         auto *accountLabel = new QLabel(this);
         accountLabel->setTextFormat(Qt::PlainText);
-        accountLabel->setText(tr("Account: %1").arg(account));
+        const QString accountName = accounts_->getName(account_);
+        const QString accountLabelText
+            = accountName.isEmpty() ? accountJid_ : tr("%1 (%2)").arg(accountName, accountJid_);
+        accountLabel->setText(tr("Account: %1").arg(accountLabelText));
         accountLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         layout->addWidget(accountLabel);
 
         resources_ = new QComboBox(this);
         resources_->setObjectName(QStringLiteral("capabilitiesResources"));
-        for (const auto &snapshot : snapshots_)
-            resources_->addItem(snapshot.jid);
+        resources_->addItems(endpoints);
         resources_->setAccessibleName(tr("Client resource"));
         layout->addWidget(resources_);
 
@@ -192,18 +192,21 @@ public:
         table_->header()->setSectionResizeMode(2, QHeaderView::Stretch);
         layout->addWidget(table_, 1);
 
-        auto *note = new QLabel(tr("Cached snapshot. Advertised features do not prove protocol compliance."), this);
+        auto *note = new QLabel(tr("Verified capabilities. Advertised features do not prove protocol compliance."), this);
         note->setWordWrap(true);
         layout->addWidget(note);
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+        refresh_ = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
+        refresh_->setObjectName(QStringLiteral("capabilitiesRefresh"));
         copy_ = buttons->addButton(tr("Copy namespaces"), QDialogButtonBox::ActionRole);
         copy_->setObjectName(QStringLiteral("capabilitiesCopy"));
         spec_ = buttons->addButton(tr("Open XEP"), QDialogButtonBox::ActionRole);
         layout->addWidget(buttons);
 
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
-        connect(resources_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &CapabilitiesDialog::populate);
+        connect(resources_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &CapabilitiesDialog::loadSelected);
+        connect(refresh_, &QPushButton::clicked, this, &CapabilitiesDialog::loadSelected);
         connect(search_, &QLineEdit::textChanged, this, &CapabilitiesDialog::filter);
         connect(table_, &QTreeWidget::itemSelectionChanged, this, &CapabilitiesDialog::updateButtons);
         connect(copy_, &QPushButton::clicked, this, &CapabilitiesDialog::copyNamespaces);
@@ -219,38 +222,100 @@ public:
         auto *shortcut = new QShortcut(QKeySequence::Copy, table_);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(shortcut, &QShortcut::activated, this, &CapabilitiesDialog::copyNamespaces);
-        populate(resources_->currentIndex());
+        timeout_ = new QTimer(this);
+        timeout_->setObjectName(QStringLiteral("capabilitiesTimeout"));
+        timeout_->setSingleShot(true);
+        timeout_->setInterval(30000);
+        connect(timeout_, &QTimer::timeout, this, [this] {
+            stopRequest();
+            if (!checkAccount())
+                return;
+            status_->setText(tr("No verified response yet. Use Refresh to try again."));
+        });
+        loadSelected();
     }
 
+    ~CapabilitiesDialog() override { QObject::disconnect(request_); }
+
 private:
-    void populate(int index)
+    bool checkAccount()
+    {
+        if (accounts_->getId(account_) == accountId_ && accounts_->getJid(account_) == accountJid_)
+            return true;
+        display(false, {});
+        status_->setText(tr("The account is no longer available."));
+        refresh_->setEnabled(false);
+        return false;
+    }
+
+    void stopRequest()
+    {
+        QObject::disconnect(request_);
+        request_ = {};
+        timeout_->stop();
+        refresh_->setEnabled(true);
+    }
+
+    void loadSelected()
+    {
+        stopRequest();
+        if (!checkAccount())
+            return;
+
+        const QString jid = resources_->currentText();
+        QStringList features;
+        if (capabilities_->contactCapabilities(account_, jid, features)) {
+            display(true, features);
+            return;
+        }
+        display(false, {});
+        request_ = capabilities_->requestContactCapabilities(account_, jid, this,
+            [this, jid](bool available, const QStringList &result) {
+                if (resources_->currentText() != jid)
+                    return;
+                stopRequest();
+                if (!checkAccount())
+                    return;
+                display(available, result);
+                if (!available)
+                    status_->setText(tr("The capabilities announcement changed. Use Refresh to try again."));
+            });
+        if (request_) {
+            status_->setText(tr("Requesting capabilities..."));
+            refresh_->setEnabled(false);
+            timeout_->start();
+        } else if (capabilities_->contactCapabilities(account_, jid, features)) {
+            // No wait is needed if the result became available while starting
+            // discovery.
+            display(true, features);
+        }
+    }
+
+    void display(bool available, const QStringList &features)
     {
         table_->setSortingEnabled(false);
         table_->clear();
-        if (index >= 0 && index < snapshots_.size()) {
-            const auto &snapshot = snapshots_.at(index);
-            if (!snapshot.available) {
-                status_->setText(tr("No verified capabilities available in the cache."));
-            } else if (snapshot.features.isEmpty()) {
-                status_->setText(tr("No features advertised."));
-            } else {
-                status_->setText(tr("%n advertised feature(s)", nullptr, snapshot.features.size()));
-                for (const auto &ns : snapshot.features) {
-                    const auto *entry = describe(ns);
-                    bool notifications = false;
-                    if (!entry && ns.endsWith(QLatin1String("+notify"))) {
-                        entry = describe(ns.left(ns.size() - 7));
-                        notifications = entry != nullptr;
-                    }
-                    QString label = entry ? tr(entry->label) : tr("Unknown feature");
-                    if (notifications)
-                        label = tr("%1 (notifications)").arg(label);
-                    const int xep = entry ? entry->xep : 0;
-                    const QString spec = xep > 0 ? QStringLiteral("XEP-%1").arg(xep, 4, 10, QLatin1Char('0'))
-                                                 : QString();
-                    auto *item = new QTreeWidgetItem(table_, { label, spec, ns });
-                    item->setData(1, Qt::UserRole, xep);
+        if (!available) {
+            status_->setText(tr("No verified capabilities available in the cache."));
+        } else if (features.isEmpty()) {
+            status_->setText(tr("No features advertised."));
+        } else {
+            status_->setText(tr("%n advertised feature(s)", nullptr, features.size()));
+            for (const auto &ns : features) {
+                const auto *entry = describe(ns);
+                bool notifications = false;
+                if (!entry && ns.endsWith(QLatin1String("+notify"))) {
+                    entry = describe(ns.left(ns.size() - 7));
+                    notifications = entry != nullptr;
                 }
+                QString label = entry ? tr(entry->label) : tr("Unknown feature");
+                if (notifications)
+                    label = tr("%1 (notifications)").arg(label);
+                const int xep = entry ? entry->xep : 0;
+                const QString spec = xep > 0 ? QStringLiteral("XEP-%1").arg(xep, 4, 10, QLatin1Char('0'))
+                                             : QString();
+                auto *item = new QTreeWidgetItem(table_, { label, spec, ns });
+                item->setData(1, Qt::UserRole, xep);
             }
         }
         table_->setSortingEnabled(true);
@@ -290,13 +355,20 @@ private:
             QApplication::clipboard()->setText(namespaces.join(QLatin1Char('\n')));
     }
 
-    QList<Snapshot> snapshots_;
-    QComboBox      *resources_ = nullptr;
-    QLineEdit      *search_ = nullptr;
-    QTreeWidget    *table_ = nullptr;
-    QLabel         *status_ = nullptr;
-    QPushButton    *copy_ = nullptr;
-    QPushButton    *spec_ = nullptr;
+    int                              account_;
+    AccountInfoAccessingHost         *accounts_;
+    ContactCapabilitiesAccessingHost *capabilities_;
+    const QString                    accountId_;
+    const QString                    accountJid_;
+    QMetaObject::Connection          request_;
+    QTimer                          *timeout_ = nullptr;
+    QComboBox                       *resources_ = nullptr;
+    QLineEdit                       *search_ = nullptr;
+    QTreeWidget                     *table_ = nullptr;
+    QLabel                          *status_ = nullptr;
+    QPushButton                     *refresh_ = nullptr;
+    QPushButton                     *copy_ = nullptr;
+    QPushButton                     *spec_ = nullptr;
 };
 
 class ClientCapabilitiesPlugin : public QObject,
@@ -384,21 +456,8 @@ private:
         if (endpoints.isEmpty())
             endpoints.append(jid);
 
-        // Read only when explicitly opened. Keep a snapshot so resource changes,
-        // account removal or nickname reuse cannot silently change this window.
-        QList<Snapshot> snapshots;
-        for (const auto &endpoint : endpoints) {
-            Snapshot snapshot;
-            snapshot.jid = endpoint;
-            snapshot.available = capabilities_->contactCapabilities(account, endpoint, snapshot.features);
-            if (!snapshot.available)
-                snapshot.features.clear();
-            snapshots.append(snapshot);
-        }
-        const QString accountName = accounts_->getName(account);
-        const QString accountJid = accounts_->getJid(account);
-        auto *dialog = new CapabilitiesDialog(accountName.isEmpty() ? accountJid : tr("%1 (%2)").arg(accountName, accountJid),
-                                              snapshots);
+        // Only inspect the selected resource; never discover an entire roster or room.
+        auto *dialog = new CapabilitiesDialog(endpoints, account, accounts_, capabilities_);
         dialogs_.insert(dialog);
         connect(dialog, &QObject::destroyed, this, [this, dialog] { dialogs_.remove(dialog); });
         dialog->show();
