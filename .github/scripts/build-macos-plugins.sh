@@ -12,15 +12,15 @@ ccache --zero-stats
 trap 'ccache --show-stats || true' EXIT
 
 lipo "$qca/lib/libqca3-qt6.dylib" -verify_arch "$arch"
+source "$(dirname "${BASH_SOURCE[0]}")/plugin-profile.sh"
+plugin_profile 6 OFF /src/_psi/plugins
 OSXCROSS_EXTRA_ROOTS="$qca" OSXCROSS_SOURCE_DIR=/src \
     OSXCROSS_BUILD_DIR=/work/build \
     bash "$driver/configure.sh" "$arch" "$target" \
     -DCMAKE_INSTALL_PREFIX="$stage" -DCMAKE_INSTALL_NAME_DIR=@rpath \
     "-DPLUGINS_INSTALL_PATH=$stage/plugins" \
-    -DPLUGINS_ROOT_DIR=/src/_psi/plugins \
     "-DQca3-qt6_DIR=$qca/lib/cmake/Qca3-qt6" \
-    -DBUILD_DEV_PLUGINS=OFF -DBUILD_PLUGINS=ALL \
-    -DUSE_QT6=ON -DQT_DEFAULT_MAJOR_VERSION=6
+    "${PLUGIN_PROFILE_ARGS[@]}"
 cmake --build /work/build --parallel 4
 cmake --install /work/build
 
