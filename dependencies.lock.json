@@ -12,5 +12,12 @@
   "qt": {
     "modern": "6.12.1",
     "legacy": "distribution-managed"
+  },
+  "windows_qt5_sdk": {
+    "version": "5.15.19",
+    "toolset": "14.29",
+    "url": "https://github.com/Ri0n/ci-toolkit/releases/download/windows-qt5-sdk-5.15.19-kde-msvc142-x64-r1/qt-5.15.19-kde-msvc142-x64-win7-sdk.zip",
+    "sha256": "25fed8dc06f05ce7f592efab7d26080e2b0732af3204ef1eec2cee24982a8c3c",
+    "qca_ci_commit": "e4ff1bb8b669e0f0707d6d052e19a7bab9b9903d"
   }
 }
