@@ -164,23 +164,37 @@ jobs:
       - name: Resolve locked QCA release
         shell: pwsh
         run: |
-          $lock = (Get-Content dependencies.lock.json -Raw | ConvertFrom-Json).qca
-          "QCA_TAG=$($lock.tag)" >> $env:GITHUB_ENV
-          "QCA_COMMIT=$($lock.commit)" >> $env:GITHUB_ENV
+          $lock = Get-Content dependencies.lock.json -Raw | ConvertFrom-Json
+          "QCA_TAG=$($lock.qca.tag)" >> $env:GITHUB_ENV
+          "QCA_COMMIT=$($lock.qca.commit)" >> $env:GITHUB_ENV
+          "QCA_QT5_CI_COMMIT=$($lock.windows_qt5_sdk.qca_ci_commit)" >> $env:GITHUB_ENV
 
       - name: Build QCA3 Qt5 SDK
         shell: pwsh
         run: |
-          # Build the locked release against the same MSVC Qt5 and OpenSSL SDK.
+          # Verify the published release, then test the explicitly pinned
+          # Qt5-only compatibility revision until the next QCA release.
           git clone --depth 1 --branch $env:QCA_TAG https://github.com/psi-im/qca.git qca
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $actual = (& git -C qca rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -ne $env:QCA_COMMIT) { throw 'QCA release tag does not match dependency lock' }
+          if ($env:QCA_QT5_CI_COMMIT) {
+            if ($env:QCA_QT5_CI_COMMIT -notmatch '^[a-f0-9]{40}$') { throw 'Invalid Qt5 CI QCA commit' }
+            git -C qca fetch --depth=10 origin $env:QCA_QT5_CI_COMMIT
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C qca merge-base --is-ancestor $env:QCA_COMMIT $env:QCA_QT5_CI_COMMIT
+            if ($LASTEXITCODE -ne 0) { throw 'Qt5 CI source must descend from the locked release' }
+            git -C qca checkout --detach $env:QCA_QT5_CI_COMMIT
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $actual = (& git -C qca rev-parse HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $env:QCA_QT5_CI_COMMIT) { throw 'Qt5 CI QCA commit mismatch' }
+            Write-Host "Testing QCA Qt5 compatibility revision $actual (CI only)"
+          }
           cmake -S qca -B qca-build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$pwd/qca-sdk" `
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
-            "-DCMAKE_C_FLAGS=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
-            "-DCMAKE_CXX_FLAGS=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
+            "-DCMAKE_C_FLAGS_INIT=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
+            "-DCMAKE_CXX_FLAGS_INIT=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
             "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;$env:OPENSSL_ROOT_DIR" `
             "-DQt5_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt5" `
             "-DOPENSSL_ROOT_DIR=$env:OPENSSL_ROOT_DIR" `
@@ -210,7 +224,7 @@ jobs:
           $env:PATH = "$pwd/qca-sdk/bin;$env:PATH"
           cmake -S generic/otrplugin/qca-otr -B qca-otr-build -G Ninja `
             -DQT_DEFAULT_MAJOR_VERSION=5 -DCMAKE_CXX_COMPILER=cl `
-            "-DCMAKE_CXX_FLAGS=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
+            "-DCMAKE_CXX_FLAGS_INIT=/D_WIN32_WINNT=0x0601 /DWINVER=0x0601" `
             -DQCA_OTR_BUILD_LIBOTR_INTEROP_TESTS=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             "-DCMAKE_PREFIX_PATH=$pwd/qca-sdk;$env:QT_ROOT_DIR;$env:OPENSSL_ROOT_DIR" `

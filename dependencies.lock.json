@@ -17,6 +17,7 @@
     "version": "5.15.19",
     "toolset": "14.29",
     "url": "https://github.com/Ri0n/ci-toolkit/releases/download/windows-qt5-sdk-5.15.19-kde-msvc142-x64-r1/qt-5.15.19-kde-msvc142-x64-win7-sdk.zip",
-    "sha256": "25fed8dc06f05ce7f592efab7d26080e2b0732af3204ef1eec2cee24982a8c3c"
+    "sha256": "25fed8dc06f05ce7f592efab7d26080e2b0732af3204ef1eec2cee24982a8c3c",
+    "qca_ci_commit": "d2eb428b42a8f98557016d2396d57fb96c0e2f63"
   }
 }
