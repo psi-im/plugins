@@ -23,28 +23,15 @@ jobs:
       - name: Checkout plugins
         uses: actions/checkout@v4
 
-      - name: Resolve locked QCA release
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_ENV"
-          import json
-          qca = json.load(open("dependencies.lock.json"))["qca"]
-          print("QCA_TAG=" + qca["tag"])
-          print("QCA_COMMIT=" + qca["commit"])
-          PY
+      - name: Test shared build profile
+        if: matrix.qt == '6'
+        run: python3 .github/scripts/test-plugin-profile.py
+
+      - name: Resolve locked plugin dependencies
+        run: python3 .github/scripts/resolve-plugin-dependencies.py >> "$GITHUB_ENV"
 
       - name: Checkout Psi plugin API
-        shell: bash
-        run: |
-          set -euo pipefail
-          PSI_API_PIN="$(python3 -c 'import json; print(json.load(open("dependencies.lock.json"))["psi"]["commit"])')"
-          git init "$RUNNER_TEMP/psi"
-          git -C "$RUNNER_TEMP/psi" fetch --depth 1 https://github.com/psi-im/psi.git "$PSI_API_PIN"
-          git -C "$RUNNER_TEMP/psi" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/psi" rev-parse HEAD)" = "$PSI_API_PIN"
-          test -f "$RUNNER_TEMP/psi/plugins/cmake/modules/variables.cmake"
-          test -f "$RUNNER_TEMP/psi/plugins/include/applicationinfoaccessor.h"
+        run: bash .github/scripts/checkout-psi-api.sh "$RUNNER_TEMP/psi"
 
       - name: Install build dependencies
         shell: bash
@@ -74,60 +61,22 @@ jobs:
               qtmultimedia5-dev
           fi
 
-      - name: Install released QCA3 Qt6 packages
-        if: matrix.qt == '6'
-        shell: bash
-        run: |
-          set -euo pipefail
-          object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG^{}" | cut -f1)"
-          if [[ -z "$object" ]]; then
-            object="$(git ls-remote https://github.com/psi-im/qca.git "refs/tags/$QCA_TAG" | cut -f1)"
-          fi
-          test "$object" = "$QCA_COMMIT"
-          mkdir qca-packages
-          curl -fL \
-            "https://github.com/psi-im/qca/releases/download/${QCA_TAG}/qca3-deb-ubuntu-24.04.zip" \
-            -o qca3.zip
-          unzip -q qca3.zip -d qca-packages
-          sudo apt-get install -y ./qca-packages/*.deb
-
-      - name: Build and install QCA3 Qt5
-        if: matrix.qt == '5'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch "${QCA_TAG}" https://github.com/psi-im/qca.git qca
-          test "$(git -C qca rev-parse HEAD)" = "$QCA_COMMIT"
-          cmake -S qca -B qca-build -G Ninja \
-            -DBUILD_WITH_QT6=OFF \
-            -DBUILD_TESTS=OFF \
-            -DBUILD_TOOLS=OFF \
-            -DBUILD_PLUGINS=ossl \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/qca-install"
-          cmake --build qca-build --parallel 2
-          cmake --install qca-build
-          echo "QCA_PREFIX=$PWD/qca-install" >> "$GITHUB_ENV"
+      - name: Install locked Linux QCA SDK
+        run: bash .github/scripts/install-linux-qca.sh '${{ matrix.qt }}' no
 
       - name: Configure all plugins
         shell: bash
         run: |
           set -euo pipefail
+          source .github/scripts/plugin-profile.sh
+          plugin_profile '${{ matrix.qt }}' ON "$RUNNER_TEMP/psi/plugins"
           cmake_args=(
             -S .
             -B build
             -G Ninja
-            -DBUILD_PLUGINS=ALL
-            -DBUILD_DEV_PLUGINS=ON
-            -DQT_DEFAULT_MAJOR_VERSION='${{ matrix.qt }}'
             -DCMAKE_BUILD_TYPE=Release
-            "-DPLUGINS_ROOT_DIR=$RUNNER_TEMP/psi/plugins"
+            "${PLUGIN_PROFILE_ARGS[@]}"
           )
-          if [[ '${{ matrix.qt }}' == '6' ]]; then
-            cmake_args+=(-DUSE_QT6=ON)
-          else
-            cmake_args+=(-DUSE_QT6=OFF)
-          fi
           if [[ -n "${QCA_PREFIX:-}" ]]; then
             cmake_args+=("-DCMAKE_PREFIX_PATH=$QCA_PREFIX")
           fi

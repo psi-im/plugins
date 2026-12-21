@@ -12,6 +12,9 @@ on:
       - '.github/workflows/qt612-packages.yml'
       - 'dependencies.lock.json'
       - '.github/scripts/build-macos-plugins.sh'
+      - '.github/scripts/resolve-plugin-dependencies.py'
+      - '.github/scripts/checkout-psi-api.sh'
+      - '.github/scripts/plugin-profile.sh'
       - 'generic/**'
   push:
     branches: [master]
@@ -19,6 +22,9 @@ on:
       - '.github/workflows/qt612-packages.yml'
       - 'dependencies.lock.json'
       - '.github/scripts/build-macos-plugins.sh'
+      - '.github/scripts/resolve-plugin-dependencies.py'
+      - '.github/scripts/checkout-psi-api.sh'
+      - '.github/scripts/plugin-profile.sh'
 permissions:
   contents: read
 jobs:
@@ -56,28 +62,19 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+      - name: Checkout current package tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .package-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
       - name: Verify and export dependency lock
         shell: bash
-        run: |
-          python3 - <<'PY'
-          import json,os,re
-          d=json.load(open("dependencies.lock.json"))
-          assert d["schema_version"] == 1
-          assert re.fullmatch(r"6\.12\.\d+", d["qt"]["modern"])
-          for name in ("psi","qca"):
-              assert re.fullmatch("[a-f0-9]{40}", d[name]["commit"])
-          with open(os.environ["GITHUB_ENV"],"a") as out:
-              for k,v in (("QT_VERSION",d["qt"]["modern"]),("PSI_API_PIN",d["psi"]["commit"]),("QCA_TAG",d["qca"]["tag"]),("QCA_SHA",d["qca"]["commit"])):
-                  print(k+"="+v,file=out)
-          PY
+        run: python3 .package-tools/.github/scripts/resolve-plugin-dependencies.py >> "$GITHUB_ENV"
       - name: Checkout locked Psi Plugin API
         shell: bash
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none https://github.com/psi-im/psi.git _psi
-          git -C _psi checkout --detach "$PSI_API_PIN"
-          test "$(git -C _psi rev-parse HEAD)" = "$PSI_API_PIN"
-          test -f _psi/plugins/include/applicationinfoaccessor.h
+        run: bash .package-tools/.github/scripts/checkout-psi-api.sh _psi
       - uses: jurplel/install-qt-action@v4
         if: runner.os == 'Windows'
         with:
@@ -126,25 +123,23 @@ jobs:
           test -f qca-sdk/QT-SDK-VERSION.txt
           test "$(tr -d '\r\n' < qca-sdk/QT-SDK-VERSION.txt)" = "$QT_VERSION"
           object="$(gh api "repos/psi-im/qca/git/ref/tags/$QCA_TAG" --jq '.object.sha')"
-          if [ "$object" != "$QCA_SHA" ]; then
-            test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq '.object.sha')" = "$QCA_SHA"
+          if [ "$object" != "$QCA_COMMIT" ]; then
+            test "$(gh api "repos/psi-im/qca/git/tags/$object" --jq '.object.sha')" = "$QCA_COMMIT"
           fi
       - name: Build and stage official Windows plugins
         if: runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
+          source .package-tools/.github/scripts/plugin-profile.sh
+          plugin_profile 6 OFF "$PWD/_psi/plugins"
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             "-DCMAKE_INSTALL_PREFIX=$PWD/stage" \
             "-DPLUGINS_INSTALL_PATH=$PWD/stage/plugins" \
-            "-DPLUGINS_ROOT_DIR=$PWD/_psi/plugins" \
             "-DCMAKE_PREFIX_PATH=$PWD/qca-sdk;$QT_ROOT_DIR" \
             "-DQca3-qt6_DIR=$PWD/qca-sdk/lib/cmake/Qca3-qt6" \
-            -DBUILD_DEV_PLUGINS=OFF \
-            -DBUILD_PLUGINS=ALL \
-            -DUSE_QT6=ON \
-            -DQT_DEFAULT_MAJOR_VERSION=6
+            "${PLUGIN_PROFILE_ARGS[@]}"
           cmake --build build --parallel 3
           cmake --install build
       - name: Cross-build and audit macOS plugins
@@ -173,7 +168,7 @@ jobs:
             -v "$PWD:/src:ro" -v "$PWD/build:/work/build" \
             -v "$PWD/stage:/work/stage" -v "$PWD/.ccache:/work/ccache" \
             -w /src "$IMAGE" \
-            bash /src/.github/scripts/build-macos-plugins.sh "$ARCH" "$MACOS_DEPLOYMENT_TARGET"
+            bash /src/.package-tools/.github/scripts/build-macos-plugins.sh "$ARCH" "$MACOS_DEPLOYMENT_TARGET"
       - name: Audit plugin libraries and record manifest
         shell: bash
         env:
@@ -188,7 +183,7 @@ jobs:
           if len(libs)<20: raise SystemExit(f'Incomplete plugin package: {len(libs)} binaries')
           data={"qt":os.environ["QT_VERSION"],"platform":os.environ['PLATFORM'],
                 "psi_api_commit":os.environ['PSI_API_PIN'],
-                "qca_tag":os.environ['QCA_TAG'],"qca_commit":os.environ['QCA_SHA'],
+                "qca_tag":os.environ['QCA_TAG'],"qca_commit":os.environ['QCA_COMMIT'],
                 "plugins_commit":os.environ['SOURCE_SHA'],
                 "files":{p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in libs}}
           (root/'PLUGINS-MANIFEST.json').write_text(json.dumps(data,indent=2)+"\n")
