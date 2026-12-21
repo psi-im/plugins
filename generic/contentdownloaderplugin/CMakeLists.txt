@@ -57,6 +57,7 @@ set( _SRCS
     cditemmodel.cpp
     form.cpp
     contentitem.cpp
+    skindownload.cpp
 )
 set( _UIS
     form.ui

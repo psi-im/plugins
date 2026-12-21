@@ -53,6 +53,7 @@ set( _HDRS
 set( _SRCS
     ${PLUGIN}.cpp
     skin.cpp
+    skinexport.cpp
     optionsparser.cpp
 )
 set( _UIS
@@ -101,3 +102,12 @@ install(
     ${PLUGINS_INSTALL_PATH}
     COMPONENT plugins
 )
+
+# Exercise the shared skin export/download format in the normal plugin CI.
+find_package(Qt${QT_DEFAULT_MAJOR_VERSION} COMPONENTS Test Network QUIET)
+if(TARGET Qt${QT_DEFAULT_MAJOR_VERSION}::Test AND TARGET Qt${QT_DEFAULT_MAJOR_VERSION}::Network)
+    add_executable(skinpackage_test EXCLUDE_FROM_ALL tests/skinpackagetest.cpp skinexport.cpp
+        ../contentdownloaderplugin/skindownload.cpp)
+    target_link_libraries(skinpackage_test PRIVATE ${QT_DEPLIBS}
+        Qt${QT_DEFAULT_MAJOR_VERSION}::Test Qt${QT_DEFAULT_MAJOR_VERSION}::Network)
+endif()

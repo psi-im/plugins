@@ -17,6 +17,7 @@
  */
 
 #include "cditemmodel.h"
+#include "../skinpackage.h"
 #include <QDebug>
 #include <QDir>
 
@@ -249,7 +250,12 @@ void CDItemModel::update()
                 QString fullFileNameR
                     = QDir::toNativeSeparators(QString("%1/%2/%3").arg(resourcesDir_, item->group(), filename));
 
-                if (QFile::exists(fullFileNameH) || QFile::exists(fullFileNameR)) {
+                const QUrl url(item->url());
+                const bool skin = !SkinPackage::id(url).isEmpty()
+                    && (item->group() == QLatin1String("skins") || item->group().startsWith(QLatin1String("skins/")));
+                const bool installed = skin ? SkinPackage::installed(dataDir_, url)
+                    : QFile::exists(fullFileNameH) || QFile::exists(fullFileNameR);
+                if (installed) {
                     item->setToInstall(false);
                     item->setIsInstalled(true);
                     emit dataChanged(index, index);

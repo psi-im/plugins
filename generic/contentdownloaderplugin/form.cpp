@@ -20,19 +20,22 @@
 #include <QDebug>
 #include <QDomDocument>
 #include <QFile>
-#include <QFileSystemModel>
+#include <QMessageBox>
+#include <QImage>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
 #include <QNetworkProxyFactory>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QTextDocument>
 #include <QUrl>
 
 #include "applicationinfoaccessinghost.h"
 #include "cditemmodel.h"
 #include "contentitem.h"
 #include "form.h"
+#include "skindownload.h"
 #include "ui_form.h"
 
 #define LIST_URL "https://raw.githubusercontent.com/psi-im/contentdownloader/master/content.list"
@@ -55,6 +58,7 @@ Form::Form(QWidget *parent) : QWidget(parent), ui(new Ui::Form), listUrl_(LIST_U
 
 Form::~Form()
 {
+    delete skinDownload_;
     toDownload_.clear();
     delete ui;
 }
@@ -97,7 +101,15 @@ void Form::setProxy(const QNetworkProxy &proxy)
     }
 }
 
-void Form::onBtnInstallClicked() { startDownload(); }
+void Form::onBtnInstallClicked()
+{
+    if (installing_ || toDownload_.isEmpty())
+        return;
+    installing_ = true;
+    ui->treeView->setEnabled(false);
+    ui->btnLoadList->setEnabled(false);
+    startDownload();
+}
 
 void Form::onBtnLoadListClicked()
 {
@@ -165,12 +177,12 @@ void Form::parseContentList(const QString &text)
                 html = right;
             }
         }
+        position = match.capturedEnd();
         if (name.isEmpty() || group.isEmpty()) {
             continue;
         }
 
         model->addRecord(group, name, url, html);
-        position += match.capturedLength(0);
     }
 }
 
@@ -256,113 +268,101 @@ void Form::downloadContentFinished()
 
 void Form::downloadHtmlFinished()
 {
-    QNetworkReply *reply = static_cast<QNetworkReply *>(sender());
-
-    // Occurs erros
+    auto *reply = static_cast<QNetworkReply *>(sender());
+    reply->deleteLater();
+    if (reply != replyLastHtml_)
+        return;
+    replyLastHtml_ = nullptr;
     if (reply->error() != QNetworkReply::NoError) {
         qDebug() << "Content Downloader Plugin:" << reply->errorString();
-        reply->close();
         return;
     }
 
-    if (reply == replyLastHtml_) {
-        QString      html = QString::fromUtf8(reply->readAll());
-        QDomDocument doc("html");
-
-        QString errorMsg;
-        int     errorLine, errorColumn;
-#if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
-        if (doc.setContent(html, &errorMsg, &errorLine, &errorColumn)) {
-#else
-        auto parseResult = doc.setContent(html);
-        errorMsg         = parseResult.errorMessage;
-        errorLine        = parseResult.errorLine;
-        errorColumn      = parseResult.errorColumn;
-        if (parseResult) {
-#endif
-            QString           imgsdir = tmpDir_ + QDir::separator() + "imgs";
-            QDir              dir(imgsdir);
-            QFileSystemModel *model = new QFileSystemModel();
-            if (model->index(dir.path()).isValid()) {
-                model->remove(model->index(dir.path()));
-            }
-            delete model;
-            dir.mkpath(".");
-
-            QDomNodeList imgs = doc.elementsByTagName("img");
-            // QDomNode             node;
-            // QVector<QStringList> text;
-
-            for (int i = 0; i < imgs.size(); i++) {
-                QDomElement       el = imgs.at(i).toElement();
-                QString           urlStr(el.attribute("src"));
-                const QStringList protocols({ "https://", "http://" });
-                for (const QString &protocol : protocols) {
-                    if (!urlStr.isEmpty() && !(urlStr.startsWith(protocol) || urlStr.startsWith(protocol))) {
-                        urlStr = reply->url().toString().section('/', 0, -2) + '/' + urlStr;
-                        break;
-                    }
-                }
-
-                QUrl url(urlStr);
-                if (!url.isValid()) {
-                    continue;
-                }
-
-                QString filename = url.toString().section("/", -1);
-                el.setAttribute("src", imgsdir + QDir::separator() + filename);
-                QNetworkRequest request(url);
-                request.setRawHeader("User-Agent", "Content Downloader Plugin (Psi)");
-                request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
-                QNetworkReply *reply = nam_->get(request);
-                connect(reply, &QNetworkReply::finished, this, &Form::downloadImgFinished);
-            }
-            html = doc.toString();
-        } else {
-            // Error occurs in parse of yandex.xml
-            qDebug() << "Content Downloader Plugin:"
-                     << " line: " << errorLine << ", column: " << errorColumn << "msg: " << errorMsg;
-        }
-
-        ui->textEdit->setHtml(html);
+    const QString html = QString::fromUtf8(reply->readAll());
+    QDomDocument doc;
+    if (!doc.setContent(html)) {
+        // Catalog previews are XML-compatible HTML. Do not let a malformed
+        // remote description load arbitrary local image sources.
+        ui->textEdit->setPlainText(tr("Invalid content preview."));
+        return;
     }
-
-    reply->close();
+    const auto images = doc.elementsByTagName(QStringLiteral("img"));
+    for (int i = 0; i < images.size(); ++i) {
+        QDomElement element = images.at(i).toElement();
+        const QUrl url = reply->url().resolved(QUrl(element.attribute(QStringLiteral("src"))));
+        // Every preview gets its own resource keys, even when packages use
+        // the same filenames (such as skin.png).
+        const QUrl resource(QStringLiteral("psi-content-preview:/%1/%2").arg(previewGeneration_).arg(i));
+        element.setAttribute(QStringLiteral("src"), resource.toString());
+        if (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))
+            continue;
+        QNetworkRequest request(url);
+        request.setRawHeader("User-Agent", "Content Downloader Plugin (Psi)");
+        request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+        auto *imageReply = nam_->get(request);
+        imageReply->setProperty("previewGeneration", QVariant::fromValue(previewGeneration_));
+        imageReply->setProperty("previewResource", resource);
+        connect(imageReply, &QNetworkReply::finished, this, &Form::downloadImgFinished);
+    }
+    ui->textEdit->setHtml(doc.toString());
 }
 
 void Form::downloadImgFinished()
 {
-    QNetworkReply *reply = static_cast<QNetworkReply *>(sender());
-
-    // Occurs erros
-    if (reply->error() != QNetworkReply::NoError) {
-        qDebug() << "Content Downloader Plugin:" << reply->errorString();
-        reply->close();
+    auto *reply = static_cast<QNetworkReply *>(sender());
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError
+        || reply->property("previewGeneration").toULongLong() != previewGeneration_)
         return;
-    }
-
-    QString filename     = reply->url().toString().section("/", -1);
-    QString fullFileName = QDir::toNativeSeparators(QString("%1/imgs/%2").arg(tmpDir_, filename));
-
-    QFile fd(fullFileName);
-    if (!fd.open(QIODevice::WriteOnly) || fd.write(reply->readAll()) == -1) {
-        qDebug() << "Content Downloader Plugin:" << fd.errorString();
-    }
-
-    ui->textEdit->setHtml(ui->textEdit->toHtml());
+    const QImage image = QImage::fromData(reply->readAll());
+    if (image.isNull())
+        return;
+    auto *document = ui->textEdit->document();
+    document->addResource(QTextDocument::ImageResource, reply->property("previewResource").toUrl(), image);
+    document->markContentsDirty(0, document->characterCount());
 }
 
 void Form::startDownload()
 {
     if (toDownload_.isEmpty()) {
-        ui->btnInstall->setEnabled(true);
+        installing_ = false;
+        ui->treeView->setEnabled(true);
+        ui->btnLoadList->setEnabled(true);
         ui->progressBar->hide();
+        modelSelectedItem();
         return;
     }
 
     ui->btnInstall->setEnabled(false);
+    const QUrl url(toDownload_.first()->url());
+    if (!SkinPackage::id(url).isEmpty() &&
+        (toDownload_.first()->group() == QLatin1String("skins") ||
+         toDownload_.first()->group().startsWith(QLatin1String("skins/")))) {
+        const QString name = toDownload_.first()->name();
+        ui->progressBar->show();
+        ui->progressBar->setRange(0, 0);
+        ui->progressBar->setFormat(name + QStringLiteral(" %v/%m"));
+        skinDownload_ = new SkinDownload(nam_, url, dataDir_,
+            [this](int done, int total) {
+                ui->progressBar->setRange(0, total);
+                ui->progressBar->setValue(done);
+            },
+            [this](const QString &error) {
+                skinDownload_ = nullptr;
+                toDownload_.removeFirst();
+                if (error.isEmpty()) {
+                    auto *model = static_cast<CDItemModel *>(ui->treeView->model());
+                    model->update();
+                } else {
+                    QMessageBox::warning(this, tr("Install Skin"), error);
+                }
+                startDownload();
+            }, this);
+        skinDownload_->start();
+        return;
+    }
     QNetworkRequest request;
-    request.setUrl(QUrl(toDownload_.first()->url()));
+    request.setUrl(url);
     request.setRawHeader("User-Agent", "Content Downloader Plugin (Psi)");
     QNetworkReply *reply = nam_->get(request);
 
@@ -381,11 +381,19 @@ void Form::modelSelectionChanged(const QModelIndex &current, const QModelIndex &
 {
     Q_UNUSED(previous);
 
+    ++previewGeneration_;
+    if (replyLastHtml_) {
+        auto *previousReply = replyLastHtml_;
+        replyLastHtml_ = nullptr;
+        previousReply->abort();
+    }
     ContentItem *item = static_cast<ContentItem *>(current.internalPointer());
     ui->textEdit->setHtml("");
+    if (!item)
+        return;
     QUrl url(item->html());
 
-    if (url.isValid()) {
+    if (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) {
         QNetworkRequest request(url);
         request.setRawHeader("User-Agent", "Content Downloader Plugin (Psi)");
         request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
@@ -398,6 +406,8 @@ void Form::modelSelectionChanged(const QModelIndex &current, const QModelIndex &
 
 void Form::modelSelectedItem()
 {
+    if (installing_)
+        return;
     CDItemModel *model = static_cast<CDItemModel *>(ui->treeView->model());
     toDownload_        = model->getToInstall();
 

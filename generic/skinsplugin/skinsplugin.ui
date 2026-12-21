@@ -120,6 +120,16 @@
         </widget>
        </item>
        <item>
+        <widget class="QPushButton" name="pb_export">
+         <property name="toolTip">
+          <string>Export the selected skin and its images for distribution</string>
+         </property>
+         <property name="text">
+          <string>Export</string>
+         </property>
+        </widget>
+       </item>
+       <item>
         <widget class="QPushButton" name="pb_create">
          <property name="toolTip">
           <string>Create new skin from current settings</string>

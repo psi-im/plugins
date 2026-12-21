@@ -17,6 +17,7 @@
  *
  */
 
+#include <QBuffer>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -32,6 +33,7 @@
 
 #include "optionsparser.h"
 #include "skin.h"
+#include "skinexport.h"
 #include "ui_skinsplugin.h"
 
 class SkinsPlugin : public QObject,
@@ -79,6 +81,7 @@ private slots:
     void applySkin();
     void removeSkin();
     void overwrite();
+    void exportSkin();
     void resetCssStyle();
 };
 
@@ -133,6 +136,7 @@ QWidget *SkinsPlugin::options()
     ui_.lw_skins->setSelectionMode(QAbstractItemView::SingleSelection);
 
     ui_.pb_save->setEnabled(false);
+    ui_.pb_export->setEnabled(false);
 
     ui_.lbl_wiki->setText(
         tr("<a href=\"https://psi-im.org/wiki/doku.php?id=en:plugins#skins_plugin\">Wiki (Online)</a>"));
@@ -142,9 +146,13 @@ QWidget *SkinsPlugin::options()
     connect(ui_.pb_open, &QPushButton::released, this, &SkinsPlugin::openButtonPressed);
     connect(ui_.pb_create, &QPushButton::released, this, &SkinsPlugin::getSkinName);
     connect(ui_.pb_save, &QPushButton::released, this, &SkinsPlugin::overwrite);
+    connect(ui_.pb_export, &QPushButton::released, this, &SkinsPlugin::exportSkin);
     connect(ui_.pb_reset_css, &QPushButton::released, this, &SkinsPlugin::resetCssStyle);
     connect(ui_.lw_skins, &QTreeWidget::currentItemChanged, this,
-            [this](QTreeWidgetItem *current, QTreeWidgetItem *) { ui_.pb_save->setEnabled(current != nullptr); });
+            [this](QTreeWidgetItem *current, QTreeWidgetItem *) {
+                ui_.pb_save->setEnabled(current != nullptr);
+                ui_.pb_export->setEnabled(current != nullptr);
+            });
     connect(ui_.lw_skins, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *) { loadPreview(); });
     connect(ui_.cb_backup, &QCheckBox::toggled, this, [this]() { ui_.cb_hack->toggle(); });
 
@@ -533,6 +541,34 @@ void SkinsPlugin::overwrite()
 #endif
     str.setGenerateByteOrderMark(false);
     overwriteDoc.save(str, 4);
+}
+
+void SkinsPlugin::exportSkin()
+{
+    auto *skin = static_cast<Skin *>(ui_.lw_skins->currentItem());
+    if (!skin)
+        return;
+    const QString source = skin->filePass();
+    QByteArray preview;
+    const QPixmap pixmap = skin->previewPixmap();
+    if (!pixmap.isNull()) {
+        QBuffer buffer(&preview);
+        buffer.open(QIODevice::WriteOnly);
+        if (!pixmap.save(&buffer, "PNG")) {
+            QMessageBox::warning(optionsWidget, tr("Export Skin"), tr("Could not encode the skin preview."));
+            return;
+        }
+    }
+    const QString parent = QFileDialog::getExistingDirectory(optionsWidget, tr("Export Skin to Folder"));
+    if (parent.isEmpty())
+        return;
+    QString directory, error;
+    if (!SkinExport::exportSkin(source, preview, parent, directory, error)) {
+        QMessageBox::warning(optionsWidget, tr("Export Skin"), error);
+        return;
+    }
+    QMessageBox::information(optionsWidget, tr("Export Skin"),
+                             tr("Skin exported to %1. Publish that directory to distribute it.").arg(directory));
 }
 
 void SkinsPlugin::removeSkin()
