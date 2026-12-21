@@ -21,77 +21,65 @@
 #define REDIRECTORPLUGIN_H
 
 #include "accountinfoaccessor.h"
-#include "applicationinfoaccessor.h"
-#include "contactinfoaccessor.h"
+#include "directmessageaccessor.h"
 #include "optionaccessor.h"
 #include "plugininfoprovider.h"
 #include "psiplugin.h"
-#include "stanzafilter.h"
-#include "stanzasender.h"
-#include <QPixmap>
-
 #include "ui_options.h"
 
-class QDomElement;
-
-class OptionAccessingHost;
-class StanzaSendingHost;
-class AccountInfoAccessingHost;
-class ApplicationInfoAccessingHost;
-class ContactInfoAccessingHost;
+#include <QHash>
+#include <QPointer>
+#include <QQueue>
+#include <QSet>
 
 class Redirector : public QObject,
                    public PsiPlugin,
                    public OptionAccessor,
-                   public StanzaSender,
-                   public StanzaFilter,
                    public AccountInfoAccessor,
-                   public ApplicationInfoAccessor,
-                   public PluginInfoProvider,
-                   public ContactInfoAccessor {
+                   public DirectMessageAccessor,
+                   public PluginInfoProvider {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.Redirector" FILE "psiplugin.json")
-    Q_INTERFACES(PsiPlugin OptionAccessor StanzaSender StanzaFilter AccountInfoAccessor ApplicationInfoAccessor
-                     PluginInfoProvider ContactInfoAccessor)
+    Q_INTERFACES(PsiPlugin OptionAccessor AccountInfoAccessor DirectMessageAccessor PluginInfoProvider)
 
 public:
-    Redirector() = default;
-    QString name() const { return "Redirector Plugin"; }
-    QString shortName() const { return "redirector"; }
-    QString version() const { return "0.0.2"; }
-    // PsiPlugin::Priority priority() {return PriorityNormal;}
-    QWidget *options();
-    bool     enable();
-    bool     disable();
-    void     applyOptions();
-    void     restoreOptions();
-    QPixmap  icon() const { return QPixmap(); }
-    void     setOptionAccessingHost(OptionAccessingHost *host) { psiOptions = host; }
-    void     optionChanged(const QString &) { }
-    void     setStanzaSendingHost(StanzaSendingHost *host) { stanzaHost = host; }
-    bool     incomingStanza(int account, const QDomElement &xml);
-    bool     outgoingStanza(int account, QDomElement &xml);
-    void     setAccountInfoAccessingHost(AccountInfoAccessingHost *host) { accInfoHost = host; }
-    void     setApplicationInfoAccessingHost(ApplicationInfoAccessingHost *host) { appInfoHost = host; }
-    void     setContactInfoAccessingHost(ContactInfoAccessingHost *host) { contactInfo = host; }
-    QString  pluginInfo();
-
-private slots:
+    QString name() const override { return QStringLiteral("Redirector Plugin"); }
+    QWidget *options() override;
+    bool enable() override;
+    bool disable() override;
+    void applyOptions() override;
+    void restoreOptions() override;
+    void setOptionAccessingHost(OptionAccessingHost *host) override { optionsHost_ = host; }
+    void optionChanged(const QString &) override { }
+    void setAccountInfoAccessingHost(AccountInfoAccessingHost *host) override { accounts_ = host; }
+    void setDirectMessageAccessingHost(DirectMessageAccessingHost *host) override { messages_ = host; }
+    void incomingDirectMessage(int account, const PluginDirectMessage &message) override;
+    QString pluginInfo() override;
 
 private:
-    QString             targetJid;
-    QHash<QString, int> contactIdMap;
-    int                 nextContactId = 0;
-    QWidget            *options_      = nullptr;
+    struct Route {
+        QString peer;
+        QString outgoingId;
+        bool encrypted;
+    };
+    void clearRoutes();
+    void setConfiguration(const QString &accountId, const QString &target);
+    void remember(const QString &key);
+    static QString bare(const QString &jid) { return jid.section(QLatin1Char('/'), 0, 0); }
 
-    bool                          enabled     = false;
-    OptionAccessingHost          *psiOptions  = nullptr;
-    StanzaSendingHost            *stanzaHost  = nullptr;
-    AccountInfoAccessingHost     *accInfoHost = nullptr;
-    ApplicationInfoAccessingHost *appInfoHost = nullptr;
-    ContactInfoAccessingHost     *contactInfo = nullptr;
-
+    OptionAccessingHost *optionsHost_ = nullptr;
+    AccountInfoAccessingHost *accounts_ = nullptr;
+    DirectMessageAccessingHost *messages_ = nullptr;
+    QPointer<QWidget> options_;
     Ui::Options ui_;
+    bool enabled_ = false;
+    QString accountId_;
+    QString target_;
+    QString sourceJid_;
+    QHash<QString, Route> routes_;
+    QHash<QString, QString> tokensById_;
+    QQueue<QString> routeOrder_;
+    QSet<QString> seen_;
+    QQueue<QString> seenOrder_;
 };
-
 #endif

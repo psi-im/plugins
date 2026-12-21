@@ -203,3 +203,8 @@ jobs:
         run: |
           cmake --build build --target clientcapabilities_test
           QT_QPA_PLATFORM=offscreen CAPS_VIEWER_PLUGIN="$PWD/build/psi/plugins/libclientcapabilitiesplugin.so" build/psi/clientcapabilities_test
+
+      - name: Test direct-message relay
+        run: |
+          cmake --build build --target redirector_test
+          QT_QPA_PLATFORM=offscreen REDIRECTOR_PLUGIN="$PWD/build/psi/plugins/libredirectorplugin.so" build/psi/redirector_test
