@@ -27,6 +27,10 @@ set( CMAKE_MODULE_PATH
 )
 find_package(PsiPluginsApi REQUIRED)
 include(${PsiPluginsApi_DIR}/variables.cmake)
+if(NOT EXISTS "${PsiPluginsApi_INCLUDE_DIR}/directmessageaccessor.h")
+    message(STATUS "Skipping redirectorplugin: Psi SDK lacks the direct-message interface")
+    return()
+endif()
 include_directories(
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
@@ -98,3 +102,10 @@ install(
     ${PLUGINS_INSTALL_PATH}
     COMPONENT plugins
 )
+
+find_package(Qt${QT_DEFAULT_MAJOR_VERSION} COMPONENTS Test QUIET)
+if(TARGET Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
+    add_executable(redirector_test EXCLUDE_FROM_ALL redirector_test.cpp)
+    target_link_libraries(redirector_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Widgets Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
+    add_dependencies(redirector_test ${PLUGIN})
+endif()
