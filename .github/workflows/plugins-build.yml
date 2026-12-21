@@ -204,6 +204,10 @@ jobs:
           cmake --build build --target clientcapabilities_test
           QT_QPA_PLATFORM=offscreen CAPS_VIEWER_PLUGIN="$PWD/build/psi/plugins/libclientcapabilitiesplugin.so" build/psi/clientcapabilities_test
 
+      - name: Test skin export and installation
+        run: |
+          cmake --build build --target skinpackage_test
+          build/psi/skinpackage_test
       - name: Test direct-message relay
         run: |
           cmake --build build --target redirector_test

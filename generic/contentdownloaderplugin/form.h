@@ -29,6 +29,7 @@ class OptionAccessingHost;
 class QNetworkReply;
 class QAuthenticator;
 class QDialog;
+class SkinDownload;
 
 namespace Ui {
 class Form;
@@ -64,7 +65,10 @@ private:
     QString                listUrl_;
     QList<ContentItem *>   toDownload_;
     OptionAccessingHost   *psiOptions_;
-    QNetworkReply         *replyLastHtml_;
+    QNetworkReply         *replyLastHtml_ = nullptr;
+    SkinDownload          *skinDownload_ = nullptr;
+    bool                   installing_ = false;
+    quint64                previewGeneration_ = 0;
 
 private slots:
     void downloadContentListProgress(qint64 bytesReceived, qint64 bytesTotal);
