@@ -7,6 +7,7 @@ set( plugins_list
     birthdayreminderplugin
     chessplugin
     cleanerplugin
+    clientcapabilitiesplugin
     clientswitcherplugin
     conferenceloggerplugin
     contentdownloaderplugin

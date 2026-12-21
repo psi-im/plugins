@@ -1,0 +1,10 @@
+{
+  "name": "Client Capabilities",
+  "name:ru": "Возможности клиентов",
+  "shortname": "clientcapabilities",
+  "version": "0.1.0",
+  "priority": 2,
+  "description": "Inspect cached XMPP capabilities of a contact or MUC occupant by resource, with feature names and specification references.",
+  "description:ru": "Просмотр кэшированных возможностей XMPP-клиентов контактов и участников конференций по ресурсам.",
+  "vendor": "Psi Project"
+}

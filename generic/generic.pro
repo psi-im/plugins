@@ -5,6 +5,7 @@ autoreplyplugin \
 birthdayreminderplugin \
 chessplugin \
 cleanerplugin \
+clientcapabilitiesplugin \
 clientswitcherplugin \
 conferenceloggerplugin \
 contentdownloaderplugin \
