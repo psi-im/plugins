@@ -29,7 +29,7 @@
    </item>
    <item>
     <widget class="QLabel" name="helpLabel">
-     <property name="text"><string>Live incoming text will be sent to this JID. Choose an account you control. Reply to a forwarded message or use #token followed by your text. Encrypted messages require encryption on both legs. Reply routes exist only while the plugin is running.</string></property>
+     <property name="text"><string>Live incoming text will be sent to this JID. Choose an account you control. Reply to a forwarded message or use #token followed by your text. Encrypted messages require encryption on both legs; use #token if the encryption method protects only the text. Reply routes exist only while the plugin is running.</string></property>
      <property name="wordWrap"><bool>true</bool></property>
     </widget>
    </item>

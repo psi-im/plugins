@@ -15,7 +15,9 @@ commands to that resource; a bare JID accepts replies from its resources.
 The original message remains visible and logged according to Psi's preferences.
 Protected messages require a configured encryption method for the destination,
 and their replies must arrive encrypted and be sent with encryption to the
-original peer. The plugin does not change trust or encryption preferences.
+original peer. For body-only encryption, use the explicit #token command: the
+outer XEP-0461 reply extension is not authenticated. The plugin does not
+change trust or encryption preferences.
 The host excludes MAM, carbons, offline replay, MUC, privacy hints, file shares,
 message edits and protocol events. Nested XEP-0297 stanzas are deliberately
 not copied: a body-only encryption provider could leave the original body
