@@ -116,6 +116,7 @@ jobs:
             otrplugin
             pepchangenotifyplugin
             qipxstatusesplugin
+            seasonalsnowplugin
             skinsplugin
             stopspamplugin
             storagenotesplugin
@@ -152,6 +153,11 @@ jobs:
         run: |
           cmake --build build --target clientcapabilities_test
           QT_QPA_PLATFORM=offscreen CAPS_VIEWER_PLUGIN="$PWD/build/psi/plugins/libclientcapabilitiesplugin.so" build/psi/clientcapabilities_test
+
+      - name: Test seasonal snow plugin
+        run: |
+          cmake --build build --target seasonalsnow_test
+          QT_QPA_PLATFORM=offscreen SEASONAL_SNOW_PLUGIN="$PWD/build/psi/plugins/libseasonalsnowplugin.so" build/psi/seasonalsnow_test
 
       - name: Test skin export and installation
         run: |

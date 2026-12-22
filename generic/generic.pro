@@ -23,6 +23,7 @@ openpgpplugin \
 otrplugin \
 pepchangenotifyplugin \
 qipxstatusesplugin \
+seasonalsnowplugin \
 screenshotplugin \
 stopspamplugin \
 storagenotesplugin \
