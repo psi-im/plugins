@@ -101,7 +101,6 @@ private:
     QCheckBox *disableSend                 = nullptr;
     QCheckBox *auto_capitalize             = nullptr;
     QCheckBox *auto_scroll_to_bottom       = nullptr;
-    QLineEdit *chat_caption                = nullptr;
     QComboBox *default_jid_mode            = nullptr;
     QTextEdit *default_jid_mode_ignorelist = nullptr;
     QCheckBox *show_status_changes         = nullptr;
@@ -167,8 +166,6 @@ private:
 
     // Look-----
     QToolButton *popupBorder    = nullptr;
-    QToolButton *linkColor      = nullptr;
-    QToolButton *mailtoColor    = nullptr;
     QToolButton *moderColor     = nullptr;
     QToolButton *visitorColor   = nullptr;
     QToolButton *parcColor      = nullptr;
@@ -294,10 +291,6 @@ QWidget *ExtendedOptions::options()
     default_jid_mode_ignorelist = new QTextEdit;
     default_jid_mode_ignorelist->setMaximumWidth(300);
 
-    chat_caption = new QLineEdit;
-
-    tab1Layout->addWidget(new QLabel(tr("Chat window caption:")));
-    tab1Layout->addWidget(chat_caption);
     // tab1Layout->addWidget(htmlRender);
     tab1Layout->addWidget(confirmClearing);
     tab1Layout->addWidget(messageIcons);
@@ -480,18 +473,6 @@ QWidget *ExtendedOptions::options()
     pbLayout->addStretch();
     pbLayout->addWidget(popupBorder);
 
-    linkColor             = new ExtToolButton;
-    QHBoxLayout *lcLayout = new QHBoxLayout;
-    lcLayout->addWidget(new QLabel(tr("Link color:")));
-    lcLayout->addStretch();
-    lcLayout->addWidget(linkColor);
-
-    mailtoColor           = new ExtToolButton;
-    QHBoxLayout *mcLayout = new QHBoxLayout;
-    mcLayout->addWidget(new QLabel(tr("Mailto color:")));
-    mcLayout->addStretch();
-    mcLayout->addWidget(mailtoColor);
-
     moderColor              = new ExtToolButton;
     QHBoxLayout *modcLayout = new QHBoxLayout;
     modcLayout->addWidget(new QLabel(tr("Moderators color:")));
@@ -558,8 +539,6 @@ QWidget *ExtendedOptions::options()
 
     QButtonGroup *b_color = new QButtonGroup;
     b_color->addButton(popupBorder);
-    b_color->addButton(linkColor);
-    b_color->addButton(mailtoColor);
     b_color->addButton(moderColor);
     b_color->addButton(parcColor);
     b_color->addButton(visitorColor);
@@ -579,8 +558,6 @@ QWidget *ExtendedOptions::options()
     box3Layout->addWidget(groupTip);
     box3Layout->addWidget(group4Box);
     box4Layout->addLayout(pbLayout);
-    box4Layout->addLayout(lcLayout);
-    box4Layout->addLayout(mcLayout);
     box4Layout->addLayout(composingLayout);
     box4Layout->addLayout(unreadLayout);
     box3Layout->addStretch();
@@ -712,7 +689,6 @@ void ExtendedOptions::applyOptions()
 
     psiOptions->setGlobalOption("options.ui.chat.auto-capitalize", QVariant(auto_capitalize->isChecked()));
     psiOptions->setGlobalOption("options.ui.chat.auto-scroll-to-bottom", QVariant(auto_scroll_to_bottom->isChecked()));
-    psiOptions->setGlobalOption("options.ui.chat.caption", QVariant(chat_caption->text()));
     psiOptions->setGlobalOption("options.ui.chat.default-jid-mode", QVariant(default_jid_mode->currentText()));
     psiOptions->setGlobalOption("options.ui.chat.default-jid-mode-ignorelist",
                                 QVariant(default_jid_mode_ignorelist->toPlainText()
@@ -802,10 +778,6 @@ void ExtendedOptions::applyOptions()
     // Look----
     psiOptions->setGlobalOption("options.ui.look.colors.passive-popup.border",
                                 QVariant(popupBorder->property("psi_color").value<QColor>()));
-    psiOptions->setGlobalOption("options.ui.look.colors.chat.link-color",
-                                QVariant(linkColor->property("psi_color").value<QColor>()));
-    psiOptions->setGlobalOption("options.ui.look.colors.chat.mailto-color",
-                                QVariant(mailtoColor->property("psi_color").value<QColor>()));
     psiOptions->setGlobalOption("options.ui.look.colors.muc.role-moderator",
                                 QVariant(moderColor->property("psi_color").value<QColor>()));
     psiOptions->setGlobalOption("options.ui.look.colors.muc.role-participant",
@@ -863,7 +835,6 @@ void ExtendedOptions::restoreOptions()
 
     auto_capitalize->setChecked(psiOptions->getGlobalOption("options.ui.chat.auto-capitalize").toBool());
     auto_scroll_to_bottom->setChecked(psiOptions->getGlobalOption("options.ui.chat.auto-scroll-to-bottom").toBool());
-    chat_caption->setText(psiOptions->getGlobalOption("options.ui.chat.caption").toString());
     default_jid_mode->setCurrentIndex(
         default_jid_mode->findText(psiOptions->getGlobalOption("options.ui.chat.default-jid-mode").toString()));
     default_jid_mode_ignorelist->setPlainText(
@@ -956,12 +927,6 @@ void ExtendedOptions::restoreOptions()
     color = psiOptions->getGlobalOption("options.ui.look.colors.passive-popup.border").toString();
     popupBorder->setStyleSheet(QString("background-color: %1;").arg(color.name()));
     popupBorder->setProperty("psi_color", color);
-    color = psiOptions->getGlobalOption("options.ui.look.colors.chat.link-color").toString();
-    linkColor->setStyleSheet(QString("background-color: %1;").arg(color.name()));
-    linkColor->setProperty("psi_color", color);
-    color = psiOptions->getGlobalOption("options.ui.look.colors.chat.mailto-color").toString();
-    mailtoColor->setStyleSheet(QString("background-color: %1;").arg(color.name()));
-    mailtoColor->setProperty("psi_color", color);
     color = psiOptions->getGlobalOption("options.ui.look.colors.muc.role-moderator").toString();
     moderColor->setStyleSheet(QString("background-color: %1;").arg(color.name()));
     moderColor->setProperty("psi_color", color);
@@ -1085,7 +1050,6 @@ void ExtendedOptions::setWhatThis()
 
     auto_capitalize->setWhatsThis("options.ui.chat.auto-capitalize");
     auto_scroll_to_bottom->setWhatsThis("options.ui.chat.auto-scroll-to-bottom");
-    chat_caption->setWhatsThis("options.ui.chat.caption");
     default_jid_mode->setWhatsThis("options.ui.chat.default-jid-mode");
     default_jid_mode_ignorelist->setWhatsThis("options.ui.chat.default-jid-mode-ignorelist");
     show_status_changes->setWhatsThis("options.ui.chat.show-status-changes");
@@ -1158,8 +1122,6 @@ void ExtendedOptions::setWhatThis()
 
     // Look----
     popupBorder->setWhatsThis("options.ui.look.colors.passive-popup.border");
-    linkColor->setWhatsThis("options.ui.look.colors.chat.link-color");
-    mailtoColor->setWhatsThis("options.ui.look.colors.chat.mailto-color");
     moderColor->setWhatsThis("options.ui.look.colors.muc.role-moderator");
     parcColor->setWhatsThis("options.ui.look.colors.muc.role-participant");
     visitorColor->setWhatsThis("options.ui.look.colors.muc.role-visitor");
