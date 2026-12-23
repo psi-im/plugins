@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTreeView>
 #include <QWindow>
 #ifdef Q_OS_WIN
@@ -206,6 +207,10 @@ private slots:
         auto* plugin = qobject_cast<PsiPlugin*>(object);
         auto* accessor = qobject_cast<OptionAccessor*>(object);
         QVERIFY(plugin && accessor);
+        auto unload = qScopeGuard([&] {
+            plugin->disable();
+            loader.unload();
+        });
         accessor->setOptionAccessingHost(&options);
 
         RosterWindow roster;
@@ -229,14 +234,27 @@ private slots:
         roster.raise();
         roster.activateWindow();
 #ifdef Q_OS_WIN
-        if (nativeInput) {
-            QVERIFY(QTest::qWaitForWindowExposed(&roster, 10000));
+        if (nativeInput && !QTest::qWaitForWindowExposed(&roster, 500)) {
+            // Some Windows runners do not deliver the first expose notification.
+            // Re-show once; the mandatory baseline OS click below, not the
+            // expose notification, proves that input can reach the test window.
+            roster.hide();
+            roster.show();
+            roster.raise();
+            roster.activateWindow();
         }
         auto click = [&](const char* stage) {
             qInfo() << stage;
             const QPoint target = button->mapToGlobal(button->rect().center());
             QCursor::setPos(target);
             QTRY_COMPARE(QCursor::pos(), target);
+            auto hitsRoster = [&] {
+                POINT cursor;
+                return GetCursorPos(&cursor)
+                    && GetAncestor(WindowFromPoint(cursor), GA_ROOT)
+                        == reinterpret_cast<HWND>(roster.internalWinId());
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(hitsRoster(), 5000);
             const int before = clicks.count();
             INPUT events[2] = {};
             events[0].type = events[1].type = INPUT_MOUSE;
@@ -276,6 +294,7 @@ private slots:
             QCOMPARE(clicks.count(), 4);
         }
 #endif
+        unload.dismiss();
         QVERIFY2(loader.unload(), qPrintable(loader.errorString()));
         qunsetenv("PSI_SNOW_PREVIEW");
     }

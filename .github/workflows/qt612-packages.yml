@@ -92,6 +92,12 @@ jobs:
         run: |
           choco install ninja --no-progress -y
           if ($LASTEXITCODE -ne 0) { throw 'Ninja installation failed' }
+      - uses: hendrikmuhs/ccache-action@v1.2
+        if: runner.os == 'Windows'
+        with:
+          key: plugins-windows-msvc-qt${{ env.QT_VERSION }}
+          install: binary
+          max-size: 1G
       - name: Set up shared osxcross image
         if: runner.os == 'Linux'
         id: sdk
@@ -134,7 +140,7 @@ jobs:
           source .package-tools/.github/scripts/plugin-profile.sh
           plugin_profile 6 OFF "$PWD/_psi/plugins"
           cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             "-DCMAKE_INSTALL_PREFIX=$PWD/stage" \
             "-DPLUGINS_INSTALL_PATH=$PWD/stage/plugins" \
             "-DCMAKE_PREFIX_PATH=$PWD/qca-sdk;$QT_ROOT_DIR" \
