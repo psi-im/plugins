@@ -64,6 +64,10 @@ jobs:
       - name: Install locked Linux QCA SDK
         run: bash .github/scripts/install-linux-qca.sh '${{ matrix.qt }}' no
 
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: plugins-linux-qt${{ matrix.qt }}
+          max-size: 1G
       - name: Configure all plugins
         shell: bash
         run: |
@@ -75,6 +79,8 @@ jobs:
             -B build
             -G Ninja
             -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
             "${PLUGIN_PROFILE_ARGS[@]}"
           )
           if [[ -n "${QCA_PREFIX:-}" ]]; then

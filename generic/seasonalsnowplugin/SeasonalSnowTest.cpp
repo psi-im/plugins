@@ -13,6 +13,16 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QScopeGuard>
+#include <QTreeView>
+#include <QWindow>
+#ifdef Q_OS_WIN
+#include <QCursor>
+#include <QScreen>
+#include <windows.h>
+#endif
 #include <memory>
 
 #include "optionaccessinghost.h"
@@ -177,6 +187,117 @@ private slots:
         QVERIFY(sprites.frame(2, 0).width() > previousWidth);
     }
 
+
+    void nativeSiblingClickThrough_data()
+    {
+        QTest::addColumn<bool>("nativeBeforeEnable");
+        QTest::newRow("native-before-overlay") << true;
+        QTest::newRow("native-after-overlay") << false;
+    }
+
+    void nativeSiblingClickThrough()
+    {
+        QFETCH(bool, nativeBeforeEnable);
+        qputenv("PSI_SNOW_PREVIEW", "1");
+        FakeOptions options;
+        QPluginLoader loader(qEnvironmentVariable("SEASONAL_SNOW_PLUGIN"));
+        loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        auto* object = loader.instance();
+        QVERIFY2(object, qPrintable(loader.errorString()));
+        auto* plugin = qobject_cast<PsiPlugin*>(object);
+        auto* accessor = qobject_cast<OptionAccessor*>(object);
+        QVERIFY(plugin && accessor);
+        auto unload = qScopeGuard([&] {
+            plugin->disable();
+            loader.unload();
+        });
+        accessor->setOptionAccessingHost(&options);
+
+        RosterWindow roster;
+        auto* layout = qobject_cast<QVBoxLayout*>(roster.centralWidget()->layout());
+        auto* tree = new QTreeView;
+        auto* button = new QPushButton(QStringLiteral("Click"));
+        layout->addWidget(tree);
+        layout->addWidget(button);
+        QSignalSpy clicks(button, &QPushButton::clicked);
+#ifdef Q_OS_WIN
+        const bool nativeInput = QGuiApplication::platformName() == QLatin1String("windows");
+        if (nativeInput) {
+            // A hosted runner can start with other windows in front. Keep this
+            // isolated input-test target on screen and above unrelated windows.
+            roster.setWindowFlag(Qt::WindowStaysOnTopHint);
+            const auto available = QGuiApplication::primaryScreen()->availableGeometry();
+            roster.move(available.center() - QPoint(roster.width() / 2, roster.height() / 2));
+        }
+#endif
+        roster.show();
+        roster.raise();
+        roster.activateWindow();
+#ifdef Q_OS_WIN
+        if (nativeInput && !QTest::qWaitForWindowExposed(&roster, 500)) {
+            // Some Windows runners do not deliver the first expose notification.
+            // Re-show once; the mandatory baseline OS click below, not the
+            // expose notification, proves that input can reach the test window.
+            roster.hide();
+            roster.show();
+            roster.raise();
+            roster.activateWindow();
+        }
+        auto click = [&](const char* stage) {
+            qInfo() << stage;
+            const QPoint target = button->mapToGlobal(button->rect().center());
+            QCursor::setPos(target);
+            QTRY_COMPARE(QCursor::pos(), target);
+            auto hitsRoster = [&] {
+                POINT cursor;
+                return GetCursorPos(&cursor)
+                    && GetAncestor(WindowFromPoint(cursor), GA_ROOT)
+                        == reinterpret_cast<HWND>(roster.internalWinId());
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(hitsRoster(), 5000);
+            const int before = clicks.count();
+            INPUT events[2] = {};
+            events[0].type = events[1].type = INPUT_MOUSE;
+            events[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            events[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            QCOMPARE(SendInput(2, events, sizeof(INPUT)), UINT(2));
+            QTRY_COMPARE_WITH_TIMEOUT(clicks.count(), before + 1, 2000);
+        };
+        if (nativeInput) click("baseline");
+#endif
+        // Psi's old Windows mouse tracking workaround calls viewport()->winId().
+        // Qt also promotes sibling widgets to native windows in this case.
+        if (nativeBeforeEnable) tree->viewport()->winId();
+        QVERIFY(plugin->enable());
+        QTRY_VERIFY(overlayFor(roster));
+        QPointer<QWidget> overlay = overlayFor(roster);
+        QTRY_VERIFY(overlay->isVisible());
+        if (!nativeBeforeEnable) tree->viewport()->winId();
+        QTRY_VERIFY(overlay->testAttribute(Qt::WA_NativeWindow));
+        QTRY_VERIFY(overlay->windowHandle());
+        QVERIFY(overlay->testAttribute(Qt::WA_TransparentForMouseEvents));
+        QVERIFY(overlay->windowHandle()->flags().testFlag(Qt::WindowTransparentForInput));
+#ifdef Q_OS_WIN
+        if (nativeInput) {
+            QTRY_VERIFY(overlay->findChild<QTimer*>(QStringLiteral("seasonalSnowFrameTimer"))->isActive());
+            click("snow with native siblings");
+            roster.resize(500, 640);
+            QTRY_COMPARE(overlay->geometry(), roster.rect());
+            click("snow after resize");
+        }
+#endif
+        QVERIFY(plugin->disable());
+        QVERIFY(overlay.isNull());
+#ifdef Q_OS_WIN
+        if (nativeInput) {
+            click("snow disabled");
+            QCOMPARE(clicks.count(), 4);
+        }
+#endif
+        unload.dismiss();
+        QVERIFY2(loader.unload(), qPrintable(loader.errorString()));
+        qunsetenv("PSI_SNOW_PREVIEW");
+    }
 
     void pluginLifecycleAndPresets()
     {

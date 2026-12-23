@@ -21,7 +21,9 @@ Enable **Seasonal Snow** in Psi's plugin settings. The effect runs from December
   plugin enable or session.
 - Cached DPR-aware sprites and sparse repaint regions keep animation inexpensive.
   A transparent Wayland subsurface is used on Qt 6.8+; earlier Qt and other
-  platforms use a click-through QWidget. Animation stops when the main window is
+  platforms use a click-through QWidget. Both QWidget mouse transparency and
+  the native window input-transparency flag are set, including when Qt promotes
+  sibling widgets to native windows. Animation stops when the main window is
   hidden or minimized. Psi currently has no shared cross-platform window
   occlusion monitor.
 - Only the existing named roster window and own-avatar frame are used; no new
@@ -32,3 +34,7 @@ Enable **Seasonal Snow** in Psi's plugin settings. The effect runs from December
 The Linux plugin CI builds and runs `seasonalsnow_test` with Qt 5 and Qt 6, covering
 the calendar, settings, sprite cache, and loading, attaching, pausing and
 unloading the actual plugin.
+
+The native input regression also forces the roster tree viewport to acquire a
+window handle, both before and after enabling the plugin. The Windows Snow
+input workflow verifies real OS mouse clicks with `SendInput` in both cases.

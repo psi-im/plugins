@@ -41,5 +41,13 @@ if(TARGET Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
     target_compile_features(seasonalsnow_test PRIVATE cxx_std_17)
     target_link_libraries(seasonalsnow_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Widgets
                                                   Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
+    if(WIN32)
+        target_link_libraries(seasonalsnow_test PRIVATE user32)
+    endif()
     add_dependencies(seasonalsnow_test ${PROJECT_NAME})
+    enable_testing()
+    add_test(NAME seasonalsnow_native_input
+        COMMAND ${CMAKE_COMMAND} -E env "SEASONAL_SNOW_PLUGIN=$<TARGET_FILE:${PROJECT_NAME}>"
+            $<TARGET_FILE:seasonalsnow_test> nativeSiblingClickThrough
+            -o "${CMAKE_CURRENT_BINARY_DIR}/seasonalsnow-native-input.log,txt")
 endif()
