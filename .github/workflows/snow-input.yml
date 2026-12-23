@@ -1,0 +1,34 @@
+name: Snow native input
+on:
+  pull_request:
+    paths:
+      - 'generic/seasonalsnowplugin/**'
+      - 'dependencies.lock.json'
+      - '.github/workflows/snow-input.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve locked dependencies
+        shell: bash
+        run: python .github/scripts/resolve-plugin-dependencies.py >> "$GITHUB_ENV"
+      - name: Checkout locked Psi plugin API
+        shell: bash
+        run: bash .github/scripts/checkout-psi-api.sh _psi
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b
+          cache: true
+      - name: Configure just Seasonal Snow
+        shell: pwsh
+        run: cmake -S generic/seasonalsnowplugin -B build-snow -DUSE_QT6=ON -DPLUGINS_ROOT_DIR="$PWD/_psi/plugins"
+      - name: Build test and plugin
+        run: cmake --build build-snow --config Release --target seasonalsnow_test --parallel 2
+      - name: Exercise native hit testing through SendInput
+        run: ctest --test-dir build-snow -C Release --output-on-failure

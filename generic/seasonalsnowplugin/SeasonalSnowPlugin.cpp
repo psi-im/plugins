@@ -127,7 +127,10 @@ class SnowOverlay final : public QWidget
 public:
     explicit SnowOverlay(QWidget* host, int sizePercent, int intensityPercent,
                          int framesPerSecond, bool snowActive)
-        : QWidget(host)
+        // Psi can turn sibling widgets into native windows (e.g. when the
+        // roster viewport requests a winId()). Preserve click-through at
+        // the window-system level as well as in QWidget hit testing.
+        : QWidget(host, Qt::WindowTransparentForInput)
         , _host(host)
         , _frameTimer(this)
         , _sizePercent(sizePercent)
