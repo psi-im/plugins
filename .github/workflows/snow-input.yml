@@ -31,4 +31,11 @@ jobs:
       - name: Build test and plugin
         run: cmake --build build-snow --config Release --target seasonalsnow_test --parallel 2
       - name: Exercise native hit testing through SendInput
-        run: ctest --test-dir build-snow -C Release --output-on-failure
+        shell: pwsh
+        run: |
+          ctest --test-dir build-snow -C Release --output-on-failure
+          $result = $LASTEXITCODE
+          if (Test-Path build-snow/seasonalsnow-native-input.log) {
+            Get-Content build-snow/seasonalsnow-native-input.log
+          }
+          exit $result

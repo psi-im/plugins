@@ -48,5 +48,6 @@ if(TARGET Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
     enable_testing()
     add_test(NAME seasonalsnow_native_input
         COMMAND ${CMAKE_COMMAND} -E env "SEASONAL_SNOW_PLUGIN=$<TARGET_FILE:${PROJECT_NAME}>"
-            $<TARGET_FILE:seasonalsnow_test> nativeSiblingClickThrough)
+            $<TARGET_FILE:seasonalsnow_test> nativeSiblingClickThrough
+            -o "${CMAKE_CURRENT_BINARY_DIR}/seasonalsnow-native-input.log,txt")
 endif()
