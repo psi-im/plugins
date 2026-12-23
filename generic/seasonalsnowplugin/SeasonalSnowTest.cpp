@@ -19,6 +19,7 @@
 #include <QWindow>
 #ifdef Q_OS_WIN
 #include <QCursor>
+#include <QScreen>
 #include <windows.h>
 #endif
 #include <memory>
@@ -199,6 +200,7 @@ private slots:
         qputenv("PSI_SNOW_PREVIEW", "1");
         FakeOptions options;
         QPluginLoader loader(qEnvironmentVariable("SEASONAL_SNOW_PLUGIN"));
+        loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
         auto* object = loader.instance();
         QVERIFY2(object, qPrintable(loader.errorString()));
         auto* plugin = qobject_cast<PsiPlugin*>(object);
@@ -213,13 +215,22 @@ private slots:
         layout->addWidget(tree);
         layout->addWidget(button);
         QSignalSpy clicks(button, &QPushButton::clicked);
+#ifdef Q_OS_WIN
+        const bool nativeInput = QGuiApplication::platformName() == QLatin1String("windows");
+        if (nativeInput) {
+            // A hosted runner can start with other windows in front. Keep this
+            // isolated input-test target on screen and above unrelated windows.
+            roster.setWindowFlag(Qt::WindowStaysOnTopHint);
+            const auto available = QGuiApplication::primaryScreen()->availableGeometry();
+            roster.move(available.center() - QPoint(roster.width() / 2, roster.height() / 2));
+        }
+#endif
         roster.show();
         roster.raise();
         roster.activateWindow();
 #ifdef Q_OS_WIN
-        const bool nativeInput = QGuiApplication::platformName() == QLatin1String("windows");
         if (nativeInput) {
-            QVERIFY(QTest::qWaitForWindowExposed(&roster));
+            QVERIFY(QTest::qWaitForWindowExposed(&roster, 10000));
         }
         auto click = [&](const char* stage) {
             qInfo() << stage;
@@ -265,6 +276,7 @@ private slots:
             QCOMPARE(clicks.count(), 4);
         }
 #endif
+        QVERIFY2(loader.unload(), qPrintable(loader.errorString()));
         qunsetenv("PSI_SNOW_PREVIEW");
     }
 
