@@ -602,6 +602,9 @@ void Options::updateKnownKeys()
         }
     }
 
+    // Only the embedded Security page is scoped to the selected account.
+    // Keep the model column for confirmations and key operations.
+    m_ui->knownKeysTable->setColumnHidden(0, m_accountFilter >= 0);
     m_ui->knownKeysTable->sortByColumn(sortSection, sortOrder);
     m_ui->knownKeysTable->resizeColumnsToContents();
 }
@@ -644,6 +647,7 @@ void Options::updateOwnKeys()
         m_ownKeysTableModel->appendRow(row);
     }
 
+    m_ui->ownKeysTable->setColumnHidden(0, m_accountFilter >= 0);
     m_ui->ownKeysTable->sortByColumn(sortSection, sortOrder);
     m_ui->ownKeysTable->resizeColumnsToContents();
 }

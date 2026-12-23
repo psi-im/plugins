@@ -171,13 +171,8 @@ void FingerprintWidget::updateData()
     int           sortSection = m_table->horizontalHeader()->sortIndicatorSection();
     Qt::SortOrder sortOrder   = m_table->horizontalHeader()->sortIndicatorOrder();
 
-    {
-        m_tableModel->clear();
-        m_tableModel->setColumnCount(5);
-        const QStringList &headerLabels
-            = { tr("Account"), tr("User"), tr("Fingerprint"), tr("Verified"), tr("Status") };
-        m_tableModel->setHorizontalHeaderLabels(headerLabels);
-    }
+    m_tableModel->clear();
+    m_tableModel->setHorizontalHeaderLabels({ tr("User"), tr("Fingerprint"), tr("Verified"), tr("Status") });
 
     m_fingerprints.clear();
     const auto fingerprints = m_otr->getFingerprints();
@@ -186,12 +181,11 @@ void FingerprintWidget::updateData()
             continue;
         QList<QStandardItem *> row;
 
-        auto *item = new QStandardItem(m_otr->humanAccount(fp.account));
+        auto *item = new QStandardItem(fp.username);
         item->setData(int(m_fingerprints.size()));
         m_fingerprints.append(fp);
 
         row.append(item);
-        row.append(new QStandardItem(fp.username));
         row.append(new QStandardItem(fp.fingerprintHuman));
         row.append(new QStandardItem(fp.trust));
         row.append(new QStandardItem(m_otr->getMessageStateString(fp.account, fp.username)));
@@ -285,7 +279,7 @@ void FingerprintWidget::copyFingerprint()
         return;
     }
     QString    text;
-    const auto indexes = m_table->selectionModel()->selectedRows(1);
+    const auto indexes = m_table->selectionModel()->selectedRows();
     for (auto selectIndex : indexes) {
         int fpIndex = m_tableModel->item(selectIndex.row(), 0)->data().toInt();
 
@@ -357,18 +351,12 @@ void PrivKeyWidget::updateData()
     int           sortSection = m_table->horizontalHeader()->sortIndicatorSection();
     Qt::SortOrder sortOrder   = m_table->horizontalHeader()->sortIndicatorOrder();
 
-    {
-        m_tableModel->clear();
-        m_tableModel->setColumnCount(2);
-        const QStringList &headerLabels = { tr("Account"), tr("Fingerprint") };
-        m_tableModel->setHorizontalHeaderLabels(headerLabels);
-    }
+    m_tableModel->clear();
+    m_tableModel->setHorizontalHeaderLabels({ tr("Fingerprint") });
 
     m_fingerprint = m_otr->getPrivateKeys().value(m_accountId);
-    if (!m_fingerprint.isEmpty()) {
-        m_tableModel->appendRow(
-            { new QStandardItem(m_otr->humanAccount(m_accountId)), new QStandardItem(m_fingerprint) });
-    }
+    if (!m_fingerprint.isEmpty())
+        m_tableModel->appendRow(new QStandardItem(m_fingerprint));
 
     m_table->setModel(m_tableModel);
 
@@ -414,16 +402,7 @@ void PrivKeyWidget::copyFingerprint()
     if (!m_table->selectionModel()->hasSelection()) {
         return;
     }
-    QString    text;
-    const auto indexes = m_table->selectionModel()->selectedRows(1);
-    for (auto selectIndex : indexes) {
-        if (!text.isEmpty()) {
-            text += "\n";
-        }
-        text += m_tableModel->item(selectIndex.row(), 1)->text();
-    }
-    QClipboard *clipboard = QApplication::clipboard();
-    clipboard->setText(text);
+    QApplication::clipboard()->setText(m_fingerprint);
 }
 
 //-----------------------------------------------------------------------------
