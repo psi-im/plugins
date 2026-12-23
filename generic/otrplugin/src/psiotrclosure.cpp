@@ -469,11 +469,13 @@ void PsiOtrClosure::sessionID(bool)
 
 void PsiOtrClosure::fingerprint(bool)
 {
-    QString fingerprint = m_otr->getPrivateKeys().value(
-        m_account, tr("No private key for account \"%1\"").arg(m_otr->humanAccount(m_account)));
-
-    QString msg(tr("Fingerprint for account \"%1\": %2").arg(m_otr->humanAccount(m_account), fingerprint));
-
+    const auto account = m_otr->humanAccount(m_account).toHtmlEscaped();
+    // The chat renders HTML. Allow a line break before the fingerprint but
+    // keep the groups together when the account name takes up the first line.
+    auto fingerprint = m_otr->getPrivateKeys().value(m_account).toHtmlEscaped();
+    fingerprint.replace(QLatin1Char(' '), QChar(0x00a0));
+    const auto msg = fingerprint.isEmpty() ? tr("No private key for account \"%1\"").arg(account)
+                                           : tr("Fingerprint for account \"%1\": %2").arg(account, fingerprint);
     m_otr->displayOtrMessage(m_account, m_contact, msg);
 }
 
