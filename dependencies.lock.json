@@ -6,8 +6,8 @@
   },
   "qca": {
     "repository": "psi-im/qca",
-    "tag": "v3.5.3",
-    "commit": "9640eb2b292959c3e8f1ade372fc6b0293ec73a7"
+    "tag": "v3.5.4",
+    "commit": "e51b5da90d8bd0869cf5c55579b3edeb5edaedb8"
   },
   "qt": {
     "modern": "6.12.1",
