@@ -37,7 +37,7 @@ class Options : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Options(QWidget *parent = nullptr, bool embedded = false);
+    explicit Options(QWidget *parent = nullptr);
     ~Options();
 
     void setOptionAccessingHost(OptionAccessingHost *host);
@@ -92,7 +92,6 @@ private:
     void copyFingerprintFromTable(QStandardItemModel *tableModel, const QModelIndexList &indexesList, const int column);
 
 private:
-    bool                       m_embedded = false;
     bool                       m_keysInitialized = false;
     bool                       m_settingsDirty = false;
     int                        m_accountFilter = -1;

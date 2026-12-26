@@ -664,7 +664,7 @@ QWidget *OpenPgpEncryptionProvider::createSettingsWidget(int account, QWidget *p
     if (ox_ || !optionHost_ || !accountHost_ || accountInfo_->getId(account) == QLatin1String("-1"))
         return nullptr;
 
-    auto *options = new Options(parent, true);
+    auto *options = new Options(parent);
     options->setProperty("encryptionSettingsId", QStringLiteral("openpgp"));
     options->setOptionAccessingHost(optionHost_);
     options->setPsiAccountControllingHost(accountHost_);

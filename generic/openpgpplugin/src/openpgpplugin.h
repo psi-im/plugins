@@ -35,7 +35,6 @@
 
 class OpenPgpMessaging;
 class OpenPgpEncryptionProvider;
-class Options;
 class QMenu;
 
 class OpenPgpPlugin : public QObject,
@@ -102,7 +101,6 @@ private slots:
     void actionActivated();
     void sendPublicKey();
     void actionDestroyed(QObject *);
-    void optionsDestroyed(QObject *);
 
 private:
     bool isEnabled() const;
@@ -113,7 +111,6 @@ private:
     OpenPgpEncryptionProvider *m_oxProvider = nullptr;
     OpenPgpMessaging          *m_pgpMessaging  = nullptr;
     QAction                   *m_action        = nullptr;
-    Options                   *m_optionsDialog = nullptr;
     PsiAccountControllingHost *m_accountHost   = nullptr;
     OptionAccessingHost       *m_optionHost    = nullptr;
     QMenu                     *m_menu          = nullptr;
