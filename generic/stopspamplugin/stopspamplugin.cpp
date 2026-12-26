@@ -44,6 +44,7 @@
 #include "ui_options.h"
 #include "view.h"
 #include "viewer.h"
+#include "../dialoggeometry.h"
 
 #define constQuestion "qstn"
 #define constAnswer "answr"
@@ -725,6 +726,7 @@ void StopSpam::view()
             return;
         viewer->resize(Width, Height);
         viewer->show();
+        DialogGeometry::fitAfterShow(viewer);
     }
 }
 

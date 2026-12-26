@@ -41,6 +41,7 @@
 #include "stanzafilter.h"
 
 #include "viewer.h"
+#include "../dialoggeometry.h"
 
 #define constHeight "Height"
 #define constWidth "Width"
@@ -294,6 +295,7 @@ void ConferenceLogger::showLog(QString filename)
     }
     connect(v, &Viewer::onClose, this, &ConferenceLogger::onClose);
     v->show();
+    DialogGeometry::fitAfterShow(v);
 }
 
 void ConferenceLogger::onClose(int w, int h)

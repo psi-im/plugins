@@ -48,24 +48,18 @@
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QStringList>
-#include <QTimer>
 #include <QUrl>
 
 using OpenPgpPluginNamespace::GpgProcess;
 
-Options::Options(QWidget *parent, bool embedded) : QWidget(parent), m_embedded(embedded), m_ui(new Ui::Options)
+Options::Options(QWidget *parent) : QWidget(parent), m_ui(new Ui::Options)
 {
     m_ui->setupUi(this);
-    setAttribute(Qt::WA_DeleteOnClose, !m_embedded);
 
     {
         m_allKeysTableModel = new Model(this);
         m_ui->allKeysTable->setModel(m_allKeysTableModel);
         connect(m_allKeysTableModel, &Model::keysListUpdated, this, &Options::allKeysTableModelUpdated);
-
-        // The embedded page loads its keyring only when first shown.
-        if (!m_embedded)
-            QTimer::singleShot(500, this, &Options::updateAllKeys);
 
         // Import key
         QAction *action;
@@ -134,12 +128,10 @@ Options::Options(QWidget *parent, bool embedded) : QWidget(parent), m_embedded(e
             connect(button, &QAbstractButton::clicked, this, changed);
     }
     connect(m_ui->pwdExpirationTime, qOverload<int>(&QSpinBox::valueChanged), this, changed);
-    if (m_embedded) {
-        // Only configuration changes enable the host Apply button; key actions are immediate.
-        for (auto *child : findChildren<QWidget *>())
-            child->setProperty("isOption", false);
-        m_ui->accounts->hide();
-    }
+    // Only configuration changes enable the host Apply button. Key actions are immediate.
+    for (auto *child : findChildren<QWidget *>())
+        child->setProperty("isOption", false);
+    m_ui->accounts->hide();
 }
 
 Options::~Options() { delete m_ui; }
@@ -150,7 +142,7 @@ void Options::setAccountInfoAccessingHost(AccountInfoAccessingHost *host)
 {
     m_accountInfo = host;
 
-    if (!m_embedded || m_keysInitialized) {
+    if (m_keysInitialized) {
         updateAccountsList();
         updateKnownKeys();
         updateOwnKeys();
@@ -160,7 +152,7 @@ void Options::setAccountInfoAccessingHost(AccountInfoAccessingHost *host)
 void Options::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    if (!m_embedded || m_keysInitialized)
+    if (m_keysInitialized)
         return;
     m_keysInitialized = true;
     updateAccountsList();

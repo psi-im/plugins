@@ -28,11 +28,12 @@
 #include "model.h"
 #include "openpgpmessaging.h"
 #include "optionaccessinghost.h"
-#include "options.h"
 #include "pgputil.h"
 #include "psiaccountcontrollinghost.h"
 #include "stanzasendinghost.h"
+#include <QAction>
 #include <QDir>
+#include <QPixmap>
 #include <QDomElement>
 
 using OpenPgpPluginNamespace::GpgProcess;
@@ -52,16 +53,8 @@ OpenPgpPlugin::~OpenPgpPlugin()
     m_pgpMessaging = nullptr;
 }
 
-QWidget *OpenPgpPlugin::options()
-{
-    m_optionsDialog = new Options();
-    m_optionsDialog->setOptionAccessingHost(m_optionHost);
-    m_optionsDialog->setAccountInfoAccessingHost(m_accountInfo);
-    m_optionsDialog->setPsiAccountControllingHost(m_accountHost);
-    m_optionsDialog->loadSettings();
-    connect(m_optionsDialog, &Options::destroyed, this, &OpenPgpPlugin::optionsDestroyed);
-    return qobject_cast<QWidget *>(m_optionsDialog);
-}
+// Security owns the settings widget and its selected account.
+QWidget *OpenPgpPlugin::options() { return nullptr; }
 
 bool OpenPgpPlugin::enable()
 {
@@ -110,12 +103,7 @@ void OpenPgpPlugin::setEncryptionMethodAccessingHost(EncryptionMethodAccessingHo
     m_encryptionHost = host;
 }
 
-void OpenPgpPlugin::applyOptions()
-{
-    if (m_optionsDialog)
-        m_optionsDialog->saveSettings();
-}
-
+void OpenPgpPlugin::applyOptions() { }
 void OpenPgpPlugin::restoreOptions() { }
 
 QString OpenPgpPlugin::pluginInfo()
@@ -270,7 +258,6 @@ void OpenPgpPlugin::sendPublicKey()
 
 void OpenPgpPlugin::actionDestroyed(QObject *) { m_action = nullptr; }
 
-void OpenPgpPlugin::optionsDestroyed(QObject *) { m_optionsDialog = nullptr; }
 
 bool OpenPgpPlugin::isEnabled() const
 {
