@@ -129,7 +129,7 @@ private:
     AccountSettings *getAccountSetting(const QString &);
 
 private:
-    enum class UpdateStatus { Ok, Disabled, NoAccount, NoSettings };
+    enum class UpdateStatus { Ok, Disabled, NoAccount };
     UpdateStatus updateInfo(int account);
 
 private slots:
