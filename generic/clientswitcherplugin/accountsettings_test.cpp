@@ -33,5 +33,11 @@ int main()
         return 4;
     if (AccountSettings::find(profiles, defaults.account_id, false) || AccountSettings::serialize(profiles) != saved)
         return 5;
+    common.caps_node = "   ";
+    if (common.versionInfo().contains("caps-node") || common.versionInfo().contains("caps-version"))
+        return 6;
+    common.caps_node = "https://client.test/caps";
+    if (common.versionInfo().value("caps-node").toString() != common.caps_node)
+        return 7;
     return 0;
 }

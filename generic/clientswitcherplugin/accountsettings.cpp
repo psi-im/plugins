@@ -61,7 +61,8 @@ QVariantMap AccountSettings::versionInfo() const
     if (!client_name.isNull() || !client_version.isNull() || !caps_node.isNull()) {
         info.insert("client-name", client_name);
         info.insert("client-version", client_version);
-        info.insert("caps-node", caps_node);
+        if (!caps_node.trimmed().isEmpty())
+            info.insert("caps-node", caps_node.trimmed());
     }
     return info;
 }

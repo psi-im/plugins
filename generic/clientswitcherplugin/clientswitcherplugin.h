@@ -119,7 +119,6 @@ private:
     QString                    def_client_name;
     QString                    def_client_version;
     QString                    def_caps_node;
-    QString                    def_caps_version;
     QList<struct OsStruct>     os_presets;
     QList<struct ClientStruct> client_presets;
 
@@ -129,8 +128,7 @@ private:
     AccountSettings *getAccountSetting(const QString &);
 
 private:
-    enum class UpdateStatus { Ok, Disabled, NoAccount };
-    UpdateStatus updateInfo(int account);
+    bool updateInfo(int account);
 
 private slots:
     void enableAccountsList(int);
