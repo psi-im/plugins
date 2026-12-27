@@ -1,3 +1,7 @@
+2026-12-27
+v0.3
+  * Separate contact and groupchat version policies. Hide restricted details in discovery and keep the advertised caps hash consistent. Preserve per-account settings when switching profiles.
+
 2024-03-19
 v0.2
   + added initial Qt6 support

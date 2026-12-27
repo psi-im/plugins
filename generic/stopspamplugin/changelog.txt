@@ -1,3 +1,7 @@
+2026-12-27
+v0.6.1
+  * Separate approvals by account and check messages with empty rosters. Support random questions and multiple answers. Keep log windows on screen.
+
 2024-03-19
 v0.6.0
   + added initial Qt6 support
