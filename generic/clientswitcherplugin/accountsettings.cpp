@@ -73,7 +73,7 @@ bool AccountSettings::isValid() { return !account_id.isEmpty(); }
 
 bool AccountSettings::isEmpty()
 {
-    if (response_mode == RespAllow && !lock_time_requ) {
+    if (response_mode == RespAllow && room_mode == RespAllow && !lock_time_requ) {
         if (os_name.isNull() && client_name.isNull() && client_version.isNull() && caps_node.isNull()) {
             return true;
         }
@@ -83,6 +83,7 @@ bool AccountSettings::isEmpty()
 
 void AccountSettings::fromString(const QString &set_str)
 {
+    bool hasRoomMode = false;
     QStringList  set_list;
     int          len    = set_str.length();
     unsigned int sl_cnt = 0;
@@ -119,6 +120,9 @@ void AccountSettings::fromString(const QString &set_str)
                     response_mode = RespIgnore;
                 else
                     response_mode = RespAllow;
+            } else if (param_name == "room_req") {
+                hasRoomMode = true;
+                room_mode = param_value == "ignore" ? RespIgnore : param_value == "true" ? RespNotImpl : RespAllow;
             } else if (param_name == "l_treq") {
                 lock_time_requ = (param_value == "true") ? true : false;
             } else if (param_name == "os_nm") {
@@ -134,6 +138,8 @@ void AccountSettings::fromString(const QString &set_str)
             }
         }
     }
+    if (!hasRoomMode)
+        room_mode = response_mode;
 }
 
 QString AccountSettings::toString()
@@ -147,6 +153,7 @@ QString AccountSettings::toString()
     else
         str1 = "false";
     s_res.append(";l_req=").append(str1);
+    s_res.append(";room_req=").append(room_mode == RespIgnore ? "ignore" : room_mode == RespNotImpl ? "true" : "false");
     s_res.append(";l_treq=").append((lock_time_requ) ? "true" : "false");
     if (!os_name.isNull())
         s_res.append(";os_nm=").append(addSlashes(os_name));

@@ -55,6 +55,8 @@ class ClientSwitcherPlugin : public QObject,
                              public PsiPlugin,
                              public OptionAccessor,
                              public StanzaFilter,
+                             public ContactInfoAccessor,
+                             public StanzaSender,
                              public PluginInfoProvider,
                              public ApplicationInfoAccessor,
                              public AccountInfoAccessor,
@@ -63,7 +65,7 @@ class ClientSwitcherPlugin : public QObject,
 {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.ClientSwitcherPlugin" FILE "psiplugin.json")
-    Q_INTERFACES(PsiPlugin OptionAccessor StanzaFilter PluginInfoProvider ApplicationInfoAccessor AccountInfoAccessor
+    Q_INTERFACES(PsiPlugin OptionAccessor StanzaFilter ContactInfoAccessor StanzaSender PluginInfoProvider ApplicationInfoAccessor AccountInfoAccessor
                      PsiAccountController)
 
 public:
@@ -78,6 +80,8 @@ public:
     // OptionAccessor
     virtual void setOptionAccessingHost(OptionAccessingHost *);
     virtual void optionChanged(const QString &);
+    void setContactInfoAccessingHost(ContactInfoAccessingHost *host) override { contacts = host; }
+    void setStanzaSendingHost(StanzaSendingHost *host) override { senderHost = host; }
     // StanzaFilter
     virtual bool incomingStanza(int, const QDomElement &);
     virtual bool outgoingStanza(int, QDomElement &);
@@ -91,6 +95,8 @@ public:
     virtual void setPsiAccountControllingHost(PsiAccountControllingHost *);
 
 private:
+    ContactInfoAccessingHost *contacts = nullptr;
+    StanzaSendingHost *senderHost = nullptr;
     struct OsStruct {
         QString name;
         QString version;
@@ -133,7 +139,7 @@ private:
 private slots:
     void enableAccountsList(int);
     void restoreOptionsAcc(int);
-    void enableMainParams(int);
+
     void enableOsParams(int);
     void enableClientParams(int);
     void setNewCaps(int);

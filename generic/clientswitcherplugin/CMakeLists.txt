@@ -95,4 +95,4 @@ install(
 )
 
 add_executable(clientswitcher_settings_test EXCLUDE_FROM_ALL accountsettings_test.cpp accountsettings.cpp)
-target_link_libraries(clientswitcher_settings_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Core)
+target_link_libraries(clientswitcher_settings_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Core Qt${QT_DEFAULT_MAJOR_VERSION}::Xml)

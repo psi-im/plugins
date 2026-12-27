@@ -27,6 +27,7 @@
 #include <QMetaObject>
 
 #include "clientswitcherplugin.h"
+#include "versionerror.h"
 
 #define constPluginShortName "clientswitcher"
 #define constPluginName "Client Switcher Plugin"
@@ -168,7 +169,6 @@ QWidget *ClientSwitcherPlugin::options()
 #endif
     // TODO: update after stopping support of Ubuntu Xenial:
     connect(ui_options.cb_accounts, SIGNAL(currentIndexChanged(int)), this, SLOT(restoreOptionsAcc(int)));
-    connect(ui_options.cmb_lockrequ, SIGNAL(currentIndexChanged(int)), this, SLOT(enableMainParams(int)));
     connect(ui_options.cb_ospreset, SIGNAL(currentIndexChanged(int)), this, SLOT(enableOsParams(int)));
     connect(ui_options.cb_clientpreset, SIGNAL(currentIndexChanged(int)), this, SLOT(enableClientParams(int)));
     restoreOptions();
@@ -195,6 +195,7 @@ void ClientSwitcherPlugin::applyOptions()
     }
 
     const auto previous = as->toString();
+    as->room_mode = ui_options.roomMode->currentIndex();
     as->response_mode = ui_options.cmb_lockrequ->currentIndex();
     as->lock_time_requ = ui_options.cb_locktimerequ->isChecked();
     // Наименование ОС
@@ -271,7 +272,30 @@ void ClientSwitcherPlugin::setOptionAccessingHost(OptionAccessingHost *host) { p
 void ClientSwitcherPlugin::optionChanged(const QString & /*option*/) { }
 
 // ----------------------- StanzaFilter ------------------------------
-bool ClientSwitcherPlugin::incomingStanza(int, const QDomElement &) { return false; }
+bool ClientSwitcherPlugin::incomingStanza(int account, const QDomElement &iq)
+{
+    if (!enabled || !psiAccount || iq.tagName() != "iq" || iq.attribute("type") != "get")
+        return false;
+    const auto query = iq.firstChildElement();
+    if (query.tagName() != "query" || query.namespaceURI() != "jabber:iq:version")
+        return false;
+    const auto *profile = AccountSettings::find(settingsList, psiAccount->getId(account), for_all_acc);
+    if (!profile)
+        return false;
+
+    const auto from = iq.attribute("from");
+    const auto bare = from.section('/', 0, 0);
+    const bool room = contacts && (contacts->isConference(account, bare) || contacts->isPrivate(account, from)
+                                   || !contacts->mucNick(account, bare).isEmpty());
+    const int mode = profile->versionMode(room);
+    if (mode == AccountSettings::RespAllow)
+        return false;
+    if (mode == AccountSettings::RespNotImpl && senderHost) {
+        QDomDocument doc;
+        senderHost->sendStanza(account, versionError(iq, doc));
+    }
+    return true;
+}
 
 bool ClientSwitcherPlugin::outgoingStanza(int account, QDomElement &stanza)
 {
@@ -452,6 +476,10 @@ void ClientSwitcherPlugin::restoreOptionsAcc(int acc_index)
                 settingsList.push_back(as);
             }
             // Блокировка запроса версии
+            ui_options.roomMode->setEnabled(true);
+            ui_options.roomMode->setCurrentIndex(as->room_mode);
+            ui_options.gb_os->setEnabled(true);
+            ui_options.gb_client->setEnabled(true);
             ui_options.cmb_lockrequ->setCurrentIndex(as->response_mode);
             // Блокировка запроса времени
             ui_options.cb_locktimerequ->setChecked(as->lock_time_requ);
@@ -477,7 +505,6 @@ void ClientSwitcherPlugin::restoreOptionsAcc(int acc_index)
             ui_options.le_capsnode->setText(cp_node);
             // Блокировка/снятие блокировки виджетов
             ui_options.cmb_lockrequ->setEnabled(true);
-            enableMainParams(as->response_mode);
             enableOsParams(os_templ);
             enableClientParams(cl_templ);
             return;
@@ -485,6 +512,7 @@ void ClientSwitcherPlugin::restoreOptionsAcc(int acc_index)
     }
     // Блокировка виджетов при отсутствии валидного акка
     ui_options.cmb_lockrequ->setCurrentIndex(AccountSettings::RespAllow);
+    ui_options.roomMode->setEnabled(false);
     ui_options.cmb_lockrequ->setEnabled(false);
     ui_options.cb_ospreset->setCurrentIndex(0);
     ui_options.gb_os->setEnabled(false);
@@ -492,13 +520,6 @@ void ClientSwitcherPlugin::restoreOptionsAcc(int acc_index)
     ui_options.gb_client->setEnabled(false);
     enableOsParams(0);
     enableClientParams(0);
-}
-
-void ClientSwitcherPlugin::enableMainParams(int lock_mode)
-{
-    bool enableFlag = (lock_mode == AccountSettings::RespAllow);
-    ui_options.gb_os->setEnabled(enableFlag);
-    ui_options.gb_client->setEnabled(enableFlag);
 }
 
 void ClientSwitcherPlugin::enableOsParams(int mode)

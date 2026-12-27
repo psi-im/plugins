@@ -75,12 +75,38 @@
          <item>
           <widget class="QLabel" name="label_4">
            <property name="text">
-            <string>Response mode</string>
+            <string>Version requests from contacts</string>
            </property>
           </widget>
          </item>
          <item>
           <widget class="QComboBox" name="cmb_lockrequ">
+           <item>
+            <property name="text">
+             <string>allow</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>not implemented</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>ignore</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="roomLabel">
+           <property name="text">
+            <string>Groupchats</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="roomMode">
            <item>
             <property name="text">
              <string>allow</string>
