@@ -25,6 +25,7 @@
 
 class QNetworkAccessManager;
 class ContentItem;
+class CDItemModel;
 class OptionAccessingHost;
 class QNetworkReply;
 class QAuthenticator;
@@ -52,16 +53,25 @@ public slots:
     void onBtnLoadListClicked();
 
 protected:
-    void changeEvent(QEvent *e);
+    void changeEvent(QEvent *e) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
-    void parseContentList(const QString &text);
+    friend class ContentListTest;
+    bool acceptList(const QString &text);
+    void applyList();
+    void saveList();
     void startDownload();
 
     Ui::Form              *ui;
     QNetworkAccessManager *nam_;
     QString                dataDir_;
-    QString                tmpDir_;
+    QString                cacheFile_;
+    QString                listText_;
+    QByteArray             etag_;
+    qint64                 checkedAt_ = 0;
+    bool                   refreshing_ = false;
+    CDItemModel           *pending_ = nullptr;
     QString                listUrl_;
     QList<ContentItem *>   toDownload_;
     OptionAccessingHost   *psiOptions_;
@@ -71,7 +81,6 @@ private:
     quint64                previewGeneration_ = 0;
 
 private slots:
-    void downloadContentListProgress(qint64 bytesReceived, qint64 bytesTotal);
     void downloadContentListFinished();
 
     void downloadContentProgress(qint64 bytesReceived, qint64 bytesTotal);

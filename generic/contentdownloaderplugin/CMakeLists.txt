@@ -99,3 +99,10 @@ install(
     ${PLUGINS_INSTALL_PATH}
     COMPONENT plugins
 )
+
+find_package(Qt${QT_DEFAULT_MAJOR_VERSION} COMPONENTS Test QUIET)
+if(TARGET Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
+    add_executable(contentlist_test EXCLUDE_FROM_ALL tests/contentlisttest.cpp
+        form.cpp cditemmodel.cpp contentitem.cpp skindownload.cpp ${UIS})
+    target_link_libraries(contentlist_test PRIVATE ${QT_DEPLIBS} Qt${QT_DEFAULT_MAJOR_VERSION}::Test)
+endif()

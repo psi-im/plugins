@@ -43,6 +43,7 @@ public:
     void                 setDataDir(const QString &dataDir);
     void                 setResourcesDir(const QString &resourcesDir);
     void                 update();
+    void                 replaceRecords(CDItemModel &source);
 
 private:
     ContentItem *rootItem_;
