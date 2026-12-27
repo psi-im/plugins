@@ -42,6 +42,8 @@ public:
     static AccountSettings *find(const QList<AccountSettings *> &profiles, const QString &id, bool shared);
     static QStringList serialize(const QList<AccountSettings *> &profiles);
     QVariantMap versionInfo() const;
+    bool privateDisco() const { return response_mode != RespAllow || room_mode != RespAllow; }
+    QVariantMap discoInfo() const;
     //--
     QString account_id;
     int     response_mode;
