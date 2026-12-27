@@ -43,13 +43,13 @@ inline QString id(const QUrl &url)
 
 inline bool validPath(const QString &path)
 {
-    // Fixed, portable names; no directory traversal, aliases, or arbitrary
-    // file types. Content hashes also make duplicate image assets reusable.
-    static const QRegularExpression rx(
-        QStringLiteral("^images/[0-9a-f]{64}\\.(png|jpg|jpeg|gif|bmp|webp|svg|ico|xpm)$"));
-    const auto match = rx.match(path);
-    return path == QLatin1String("skin.skn") || path == QLatin1String("skin.png")
-        || (match.hasMatch() && match.capturedLength() == path.size());
+    // Allow one image subdirectory for grouped assets such as Native Mac buttons.
+    // Keep every component portable, including on Windows.
+    static const QRegularExpression rx(QStringLiteral(
+        R"(\A(?:[a-zA-Z0-9_-]{1,64}\.(?:skn|png)|images/(?:[a-zA-Z0-9_-]{1,64}/)?[a-zA-Z0-9_-]{1,64}\.(?:png|jpg|jpeg|gif|bmp|webp|svg|ico|xpm))\z)"));
+    static const QRegularExpression device(QStringLiteral(R"((?:^|/)(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?=[./]))"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    return rx.match(path).hasMatch() && !device.match(path).hasMatch();
 }
 
 inline QByteArray digest(const QByteArray &bytes)
@@ -82,6 +82,7 @@ inline bool parse(const QByteArray &bytes, QVector<Entry> &files)
         return false;
     static const QRegularExpression hashRx(QStringLiteral("^[0-9a-f]{64}$"));
     QSet<QString> seen;
+    QString skin, preview;
     qint64 total = 0;
     QVector<Entry> result;
     for (const auto &item : items) {
@@ -90,16 +91,29 @@ inline bool parse(const QByteArray &bytes, QVector<Entry> &files)
         const auto sizeValue = entry.value(QStringLiteral("size"));
         const double size = sizeValue.toDouble(-1);
         const QString hash = entry.value(QStringLiteral("sha256")).toString();
-        if (!validPath(path) || seen.contains(path) || hash.size() != 64 || !hashRx.match(hash).hasMatch()
+        const QString key = path.toLower();
+        if (!validPath(path) || seen.contains(key) || hash.size() != 64 || !hashRx.match(hash).hasMatch()
             || size <= 0 || size > MaxBytes - total || size != double(qint64(size)))
             return false;
-        if (path.startsWith(QLatin1String("images/")) && QFileInfo(path).completeBaseName() != hash)
-            return false;
-        seen.insert(path);
+        const QString base = QFileInfo(path).completeBaseName();
+        if (path.startsWith(QLatin1String("images/"))) {
+            // Preserve the name check for content-addressed exports.
+            if (hashRx.match(base).hasMatch() && base != hash)
+                return false;
+        } else if (path.endsWith(QLatin1String(".skn"))) {
+            if (!skin.isEmpty())
+                return false;
+            skin = base;
+        } else {
+            if (!preview.isEmpty())
+                return false;
+            preview = base;
+        }
+        seen.insert(key);
         total += qint64(size);
         result.append({ path, qint64(size), hash.toLatin1() });
     }
-    if (!seen.contains(QStringLiteral("skin.skn")))
+    if (skin.isEmpty() || (!preview.isEmpty() && preview != skin))
         return false;
     files = result;
     return true;
