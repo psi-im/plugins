@@ -1,3 +1,7 @@
+2026-12-27
+v0.3.8
+  * Allow named skin images in shared package path validation.
+
 2026-11-10
 v0.3.7 - VitoZz and Github Copilot
   * The list of skins displays the name, author, and version from the XML metadata.

@@ -1,3 +1,7 @@
+2026-12-27
+v0.2.8
+  * Show cached catalog entries while refreshing in the background. Support named skin files and image assets.
+
 2024-03-19
 v0.2.7
   + added initial Qt6 support

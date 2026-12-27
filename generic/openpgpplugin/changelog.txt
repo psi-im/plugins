@@ -1,3 +1,6 @@
+2026-12-27 - v2.0.1
+    * Keep OpenPGP settings in the account Security page and remove duplicate controls.
+
 2024-03-19 - v1.8 - VitoZz
     + added initial Qt6 support
 
