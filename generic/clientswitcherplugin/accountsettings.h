@@ -45,6 +45,8 @@ public:
     //--
     QString account_id;
     int     response_mode;
+    int     room_mode = RespAllow;
+    int     versionMode(bool room) const { return room ? room_mode : response_mode; }
     bool    lock_time_requ;
     QString os_name;
     QString os_version;

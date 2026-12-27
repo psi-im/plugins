@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "accountsettings.h"
+#include "versionerror.h"
 
 int main()
 {
@@ -39,5 +40,29 @@ int main()
     common.caps_node = "https://client.test/caps";
     if (common.versionInfo().value("caps-node").toString() != common.caps_node)
         return 7;
+    AccountSettings legacy("acc_id=all;l_req=ignore");
+    if (legacy.versionMode(false) != AccountSettings::RespIgnore || legacy.versionMode(true) != AccountSettings::RespIgnore)
+        return 8;
+    legacy.response_mode = AccountSettings::RespAllow;
+    const auto rooms = AccountSettings::serialize({ &legacy });
+    if (rooms.size() != 1)
+        return 9;
+    AccountSettings restored(rooms.first());
+    if (restored.versionMode(false) != AccountSettings::RespAllow || restored.versionMode(true) != AccountSettings::RespIgnore)
+        return 10;
+    restored.room_mode = AccountSettings::RespNotImpl;
+    if (AccountSettings(restored.toString()).versionMode(true) != AccountSettings::RespNotImpl)
+        return 11;
+    QDomDocument doc, response;
+    auto iq = doc.createElement("iq");
+    iq.setAttribute("id", "abc");
+    iq.setAttribute("from", "room@example.org/nick");
+    iq.appendChild(doc.createElementNS("jabber:iq:version", "query"));
+    const auto error = versionError(iq, response);
+    if (error.attribute("id") != "abc" || error.attribute("type") != "error"
+        || error.attribute("to") != iq.attribute("from") || !error.text().isEmpty()
+        || error.firstChildElement().namespaceURI() != "jabber:iq:version"
+        || error.firstChildElement("error").firstChildElement().tagName() != "feature-not-implemented")
+        return 12;
     return 0;
 }
