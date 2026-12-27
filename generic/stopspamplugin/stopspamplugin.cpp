@@ -48,7 +48,7 @@
 
 #define constQuestion "qstn"
 #define constAnswer "answr"
-#define constUnblocked "UnblockedList"
+#define constUnblocked "UnblockedByAccount"
 #define constJids "dsblJids"
 #define constselected "slctd"
 #define constCounter "cntr"
@@ -73,7 +73,7 @@
 #define constBlockAll "blockall"
 #define constBlockAllMes "blockallmes"
 #define constEnableBlockAllMes "enableblockallmes"
-#define constLastUnblock "lastunblock"
+#define constLastUnblock "lastunblockbyaccount"
 
 #define POPUP_OPTION "Stop Spam Plugin"
 
@@ -134,7 +134,7 @@ private:
     bool findMucNS(const QDomElement &stanza);
     void updateCounter(const QDomElement &stanza, bool b);
     bool findAcc(int account, const QString &Jid, int &i);
-    bool findMuc(const QString &mucJid, const QString &nick, int &i);
+    bool findMuc(int account, const QString &mucJid, const QString &nick, int &i);
     void logHistory(const QDomElement &stanza);
     bool processMuc(int account, const QDomElement &stanza);
 
@@ -149,7 +149,31 @@ private:
 
     QString      Question;  // вопрос
     QString      Answer;    // ответ
-    QString      Unblocked; // прошедшие проверку
+    QStringList Unblocked;
+    QString extraQuestions;
+    StopSpamChallenge::Questions questions;
+
+    QString peerKey(int account, const QString &jid) const
+    {
+        return StopSpamChallenge::key(accInfoHost->getId(account), jid);
+    }
+
+    void allow(int account, const QString &jid)
+    {
+        const auto key = peerKey(account, jid);
+        if (key.isEmpty() || Unblocked.contains(key))
+            return;
+        Unblocked.append(key);
+        psiOptions->setPluginOption(constUnblocked, Unblocked);
+        psiOptions->setPluginOption(constLastUnblock, QDate::currentDate().toString("yyyyMMdd"));
+    }
+
+    void challenge(int account, const QString &to, const QString &jid)
+    {
+        const auto text = questions.prompt(peerKey(account, jid));
+        if (!text.isEmpty())
+            stanzaHost->sendMessage(account, to, text, "StopSpam Question", "chat");
+    }
     QStringList  Jids;      // список джидов правил
     QVariantList selected;  // список вкл\выкл
     int          Counter;   // счетчик
@@ -173,6 +197,7 @@ private:
         QDateTime LastMes;
     };
     struct MucUser { // структура, описывающая посетителя конференции
+        int account = -1;
         QString mucJid;
         QString nick;
         QString jid;
@@ -191,7 +216,7 @@ private:
 
 StopSpam::StopSpam() :
     enabled(false), psiOptions(nullptr), stanzaHost(nullptr), accInfoHost(nullptr), appInfoHost(nullptr),
-    icoHost(nullptr), popup(nullptr), contactInfo(nullptr), Question("2+3=?"), Answer("5"), Unblocked(""), Counter(0),
+    icoHost(nullptr), popup(nullptr), contactInfo(nullptr), Question("2+3=?"), Answer("5"), Counter(0),
     Height(500), Width(600), Congratulation("Congratulations! Now you can chat!"), DefaultAct(false), Times(2),
     ResetTime(5), LogHistory(false), UseMuc(false), BlockAll(false), EnableBlockAllMes(true), Admin(false),
     Owner(false), None(true), Member(false), Moder(false), Participant(true), Visitor(true),
@@ -213,7 +238,9 @@ bool StopSpam::enable()
         Question       = psiOptions->getPluginOption(constQuestion, QVariant(Question)).toString();
         Answer         = psiOptions->getPluginOption(constAnswer, QVariant(Answer)).toString();
         Congratulation = psiOptions->getPluginOption(constCongratulation, QVariant(Congratulation)).toString();
-        Unblocked      = psiOptions->getPluginOption(constUnblocked, QVariant(Unblocked)).toString();
+        Unblocked = psiOptions->getPluginOption(constUnblocked, QStringList()).toStringList();
+        extraQuestions = psiOptions->getPluginOption("extraquestions", QString()).toString();
+        questions.reset(Question, Answer, extraQuestions);
         DefaultAct     = psiOptions->getPluginOption(constDefaultAct, QVariant(DefaultAct)).toBool();
         Height         = psiOptions->getPluginOption(constHeight, QVariant(Height)).toInt();
         Width          = psiOptions->getPluginOption(constWidth, QVariant(Width)).toInt();
@@ -276,6 +303,13 @@ void StopSpam::applyOptions()
     if (!options_)
         return;
 
+    const auto extra = ui_.extraQuestions->toPlainText();
+    if (Question != ui_.te_question->toPlainText() || Answer != ui_.le_answer->text() || extraQuestions != extra) {
+        questions.reset(ui_.te_question->toPlainText(), ui_.le_answer->text(), extra);
+        BlockedJids.clear();
+    }
+    extraQuestions = extra;
+    psiOptions->setPluginOption("extraquestions", extraQuestions);
     Question = ui_.te_question->toPlainText();
     psiOptions->setPluginOption(constQuestion, Question);
 
@@ -342,7 +376,8 @@ void StopSpam::restoreOptions()
     if (!options_)
         return;
 
-    ui_.te_question->setText(Question);
+    ui_.te_question->setPlainText(Question);
+    ui_.extraQuestions->setPlainText(extraQuestions);
     ui_.le_answer->setText(Answer);
     ui_.te_congratulation->setText(Congratulation);
     ui_.cb_default_act->setChecked(DefaultAct);
@@ -422,20 +457,12 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
         if (stanza.tagName() == "iq") {
             QDomElement query = stanza.firstChildElement("query");
             if (!Unblocked.isEmpty() && !query.isNull() && query.namespaceURI() == "jabber:iq:roster") {
-                QStringList Roster        = accInfoHost->getRoster(account);
-                QStringList UnblockedList = Unblocked.split("\n");
-                while (!Roster.isEmpty()) {
-                    QString jid = Roster.takeFirst();
-                    UnblockedList.removeOne(jid);
-                }
-                Unblocked = "";
-                while (!UnblockedList.isEmpty()) {
-                    QString jid = UnblockedList.takeFirst();
-                    if (jid != "") {
-                        Unblocked += jid + "\n";
-                    }
-                }
-                psiOptions->setPluginOption(constUnblocked, QVariant(Unblocked));
+                const auto roster = accInfoHost->getRoster(account);
+                bool changed = false;
+                for (const auto &jid : roster)
+                    changed |= Unblocked.removeAll(peerKey(account, jid)) > 0;
+                if (changed)
+                    psiOptions->setPluginOption(constUnblocked, Unblocked);
             }
         }
 
@@ -500,13 +527,12 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
         }
 
         QStringList Roster = accInfoHost->getRoster(account);
-        if (Roster.isEmpty() || Roster.contains("-1"))
+        if (Roster.contains("-1") || peerKey(account, valF).isEmpty())
             return false;
         if (Roster.contains(valF, Qt::CaseInsensitive))
             return false;
 
-        QStringList UnblockedJids = Unblocked.split("\n");
-        if (UnblockedJids.contains(valF, Qt::CaseInsensitive))
+        if (Unblocked.contains(peerKey(account, valF)))
             return false;
 
         bool findRule = false;
@@ -546,10 +572,8 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
             QDomElement Body = stanza.firstChildElement("body");
             if (!Body.isNull()) {
                 QString BodyText = Body.text();
-                if (StopSpamChallenge::matches(BodyText, Answer)) {
-                    Unblocked += valF + "\n";
-                    psiOptions->setPluginOption(constUnblocked, QVariant(Unblocked));
-                    psiOptions->setPluginOption(constLastUnblock, QVariant(QDate::currentDate().toString("yyyyMMdd")));
+                if (questions.accept(peerKey(account, valF), BodyText)) {
+                    allow(account, valF);
                     stanzaHost->sendMessage(account, from, Congratulation, "StopSpam", "chat");
                     updateCounter(stanza, true);
                     if (LogHistory)
@@ -560,7 +584,7 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
                     if (findAcc(account, valF, i)) {
                         Blocked &B = BlockedJids[i];
                         if (B.count < Times) {
-                            stanzaHost->sendMessage(account, from, Question, "StopSpam Question", "chat");
+                            challenge(account, from, valF);
                             updateCounter(stanza, false);
                             if (LogHistory)
                                 logHistory(stanza);
@@ -576,7 +600,7 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
                             } else {
                                 B.count   = 1;
                                 B.LastMes = QDateTime::currentDateTime();
-                                stanzaHost->sendMessage(account, from, Question, "StopSpam Question", "chat");
+                                challenge(account, from, valF);
                                 updateCounter(stanza, false);
                                 if (LogHistory)
                                     logHistory(stanza);
@@ -586,7 +610,7 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
                     } else {
                         Blocked B = { account, valF, 1, QDateTime::currentDateTime() };
                         BlockedJids << B;
-                        stanzaHost->sendMessage(account, from, Question, "StopSpam Question", "chat");
+                        challenge(account, from, valF);
                         updateCounter(stanza, false);
                         if (LogHistory)
                             logHistory(stanza);
@@ -601,7 +625,7 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
         if (stanza.tagName() == "presence") {
             QString type = stanza.attribute("type");
             if (type == "subscribe") {
-                stanzaHost->sendMessage(account, from, Question, "StopSpam Question", "chat");
+                challenge(account, from, valF);
                 stanzaHost->sendStanza(account, "<presence type=\"unsubscribed\" to=\"" + valF + "\" />");
                 updateCounter(stanza, false);
                 if (LogHistory)
@@ -655,11 +679,7 @@ bool StopSpam::processOutgoingMessage(int acc, const QString &fromJid, QString &
             if (contactInfo->inList(acc, bareJid))
                 return false;
         }
-        if (!Unblocked.split("\n").contains(bareJid, Qt::CaseInsensitive)) {
-            Unblocked += bareJid + "\n";
-            psiOptions->setPluginOption(constUnblocked, QVariant(Unblocked));
-            psiOptions->setPluginOption(constLastUnblock, QVariant(QDate::currentDate().toString("yyyyMMdd")));
-        }
+        allow(acc, bareJid);
     }
     return false;
 }
@@ -776,7 +796,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
     if (stanza.tagName() == "presence") {
         QStringList jidList = stanza.attribute("from").split("/");
         int         i       = mucUsers_.size();
-        if (findMuc(jidList.first(), jidList.last(), i)) {
+        if (findMuc(account, jidList.first(), jidList.mid(1).join("/"), i)) {
             MucUser     &mu       = mucUsers_[i];
             QDomNodeList nodeList = stanza.elementsByTagName("x");
             for (int i = nodeList.size(); i > 0;) {
@@ -794,8 +814,9 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
             }
         } else {
             MucUser mu;
+            mu.account = account;
             mu.mucJid             = jidList.first();
-            mu.nick               = jidList.last();
+            mu.nick               = jidList.mid(1).join("/");
             QDomNodeList nodeList = stanza.elementsByTagName("x");
             for (int i = nodeList.size(); i > 0;) {
                 QDomNode node = nodeList.at(--i).firstChild();
@@ -824,11 +845,12 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
         MucUser     mu;
         QStringList jidList = valF.split("/");
         int         i       = mucUsers_.size();
-        if (findMuc(jidList.first(), jidList.last(), i)) {
+        if (findMuc(account, jidList.first(), jidList.mid(1).join("/"), i)) {
             mu = mucUsers_[i];
         } else {
             mu.affiliation = "";
             mu.jid         = "";
+            mu.account = account;
             mu.mucJid      = "";
             mu.nick        = "";
             mu.role        = "";
@@ -856,8 +878,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
         if (find)
             return false;
 
-        QStringList UnblockedJids = Unblocked.split("\n");
-        if (UnblockedJids.contains(valF, Qt::CaseInsensitive))
+        if (Unblocked.contains(peerKey(account, valF)))
             return false;
 
         for (int i = 0; i < Jids.size(); i++) {
@@ -886,11 +907,8 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
         }
 
         QString BodyText = Body.text();
-        if (StopSpamChallenge::matches(BodyText, Answer)) {
-            Unblocked += valF + "\n";
-            QVariant vUnblocked(Unblocked);
-            psiOptions->setPluginOption(constUnblocked, vUnblocked);
-            psiOptions->setPluginOption(constLastUnblock, QVariant(QDate::currentDate().toString("yyyyMMdd")));
+        if (questions.accept(peerKey(account, valF), BodyText)) {
+            allow(account, valF);
             stanzaHost->sendMessage(account, valF, Congratulation, "StopSpam", "chat");
             updateCounter(stanza, true);
             return true;
@@ -899,7 +917,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
             if (findAcc(account, valF, i)) {
                 Blocked &B = BlockedJids[i];
                 if (B.count < Times) {
-                    stanzaHost->sendMessage(account, valF, Question, "StopSpam Question", "chat");
+                    challenge(account, valF, valF);
                     updateCounter(stanza, false);
                     B.count++;
                     B.LastMes = QDateTime::currentDateTime();
@@ -911,7 +929,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
                     } else {
                         B.count   = 1;
                         B.LastMes = QDateTime::currentDateTime();
-                        stanzaHost->sendMessage(account, valF, Question, "StopSpam Question", "chat");
+                        challenge(account, valF, valF);
                         updateCounter(stanza, false);
                         return true;
                     }
@@ -919,7 +937,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
             } else {
                 Blocked B = { account, valF, 1, QDateTime::currentDateTime() };
                 BlockedJids << B;
-                stanzaHost->sendMessage(account, valF, Question, "StopSpam Question", "chat");
+                challenge(account, valF, valF);
                 updateCounter(stanza, false);
                 return true;
             }
@@ -962,11 +980,11 @@ void StopSpam::hack()
     ui_.cb_admin->toggle();
 }
 
-bool StopSpam::findMuc(const QString &mucJid, const QString &nick, int &i)
+bool StopSpam::findMuc(int account, const QString &mucJid, const QString &nick, int &i)
 {
     for (; i > 0;) {
         MucUser mu = mucUsers_[--i];
-        if (mu.mucJid == mucJid && mu.nick == nick) {
+        if (mu.account == account && mu.mucJid == mucJid && mu.nick == nick) {
             return true;
         }
     }

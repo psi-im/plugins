@@ -88,6 +88,23 @@
        </item>
       </layout>
      </widget>
+     <widget class="QWidget" name="questionsTab">
+      <attribute name="title"><string>More questions</string></attribute>
+      <layout class="QVBoxLayout" name="questionsLayout">
+       <item><widget class="QLabel" name="questionsHelp">
+        <property name="wordWrap"><bool>true</bool></property>
+        <property name="text"><string>Enter a question followed by one or more answers, each on its own line. Separate groups with a blank line. Repeat the main question to add alternative answers. One question is chosen at random for each sender.</string></property>
+       </widget></item>
+       <item><widget class="QPlainTextEdit" name="extraQuestions">
+        <property name="placeholderText"><string>What is two plus three?
+5
+five
+
+What is three times four?
+12</string></property>
+       </widget></item>
+      </layout>
+     </widget>
      <widget class="QWidget" name="tab_2">
       <attribute name="title">
        <string>Groupchat</string>
