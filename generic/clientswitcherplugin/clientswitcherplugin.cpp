@@ -35,8 +35,7 @@
 
 ClientSwitcherPlugin::ClientSwitcherPlugin() :
     psiOptions(nullptr), psiInfo(nullptr), psiAccount(nullptr), psiAccountCtl(nullptr), enabled(false),
-    for_all_acc(false), def_os_name(""), def_client_name(""), def_client_version(""), def_caps_node(""),
-    def_caps_version("")
+    for_all_acc(false), def_os_name(""), def_client_name(""), def_client_version(""), def_caps_node("")
 
 {
     settingsList.clear();
@@ -180,16 +179,14 @@ QWidget *ClientSwitcherPlugin::options()
 void ClientSwitcherPlugin::applyOptions()
 {
     // Аккаунт
-    bool for_all_acc_old = for_all_acc;
-    for_all_acc          = ui_options.cb_allaccounts->isChecked();
-    bool caps_updated    = (for_all_acc != for_all_acc_old);
+    const bool for_all_acc_old = for_all_acc;
+    const bool shared = ui_options.cb_allaccounts->isChecked();
 
     int acc_index = ui_options.cb_accounts->currentIndex();
-    if (acc_index == -1 && !for_all_acc)
+    if (acc_index == -1 && !shared)
         return;
-    QString acc_id = "all";
-    if (!for_all_acc)
-        acc_id = ui_options.cb_accounts->itemData(acc_index).toString();
+    for_all_acc = shared;
+    const QString acc_id = shared ? QStringLiteral("all") : ui_options.cb_accounts->itemData(acc_index).toString();
     AccountSettings *as = getAccountSetting(acc_id);
     if (!as) {
         as             = new AccountSettings();
@@ -197,71 +194,40 @@ void ClientSwitcherPlugin::applyOptions()
         settingsList.push_back(as);
     }
 
-    // Блокировка запроса версии
-    int respMode = ui_options.cmb_lockrequ->currentIndex();
-    if (as->response_mode != respMode) {
-        caps_updated      = (as->response_mode == AccountSettings::RespAllow || respMode == AccountSettings::RespAllow);
-        as->response_mode = respMode;
-    }
-    // Блокировка запроса времени
-    bool tmp_flag = ui_options.cb_locktimerequ->isChecked();
-    if (as->lock_time_requ != tmp_flag) {
-        as->lock_time_requ = tmp_flag;
-        caps_updated       = true;
-    }
+    const auto previous = as->toString();
+    as->response_mode = ui_options.cmb_lockrequ->currentIndex();
+    as->lock_time_requ = ui_options.cb_locktimerequ->isChecked();
     // Наименование ОС
     if (ui_options.cb_ospreset->currentIndex() == 0) {
-        caps_updated   = !(as->os_name.isEmpty() && as->os_version.isEmpty());
         as->os_name    = QString();
         as->os_version = QString();
     } else {
-        auto name      = ui_options.le_osname->text().trimmed();
-        auto version   = ui_options.le_osversion->text().trimmed();
-        caps_updated   = !(name == as->os_name && version == as->os_version);
-        as->os_name    = name;
-        as->os_version = version;
+        as->os_name    = ui_options.le_osname->text().trimmed();
+        as->os_version = ui_options.le_osversion->text().trimmed();
     }
     // Клиент
     if (ui_options.cb_clientpreset->currentIndex() == 0) {
         as->client_name    = QString();
         as->client_version = QString();
-        if (!as->caps_node.isEmpty()) {
-            as->caps_node = QString();
-            caps_updated  = true;
-        }
+        as->caps_node      = QString();
     } else {
         // Название клиента
         as->client_name = ui_options.le_clientname->text().trimmed();
         // Версия клиента
         as->client_version = ui_options.le_clientversion->text().trimmed();
         // Caps node клиента
-        QString str1 = ui_options.le_capsnode->text().trimmed();
-        if (as->caps_node != str1) {
-            as->caps_node = str1;
-            caps_updated  = true;
-        }
+        as->caps_node = ui_options.le_capsnode->text().trimmed();
     }
     // Сохраняем опции
     psiOptions->setPluginOption(constForAllAcc, QVariant(for_all_acc));
-    QStringList sett_list;
-    int         cnt = settingsList.size();
-    for (int i = 0; i < cnt; i++) {
-        AccountSettings *as = settingsList.at(i);
-        if (as->isValid() && !as->isEmpty()) {
-            QString acc_id = as->account_id;
-            if ((!for_all_acc && acc_id != "all") || (for_all_acc && acc_id == "all"))
-                sett_list.push_back(as->toString());
-        }
-    }
-    psiOptions->setPluginOption(constAccSettingList, QVariant(sett_list));
-    // Если капсы изменились, отсылаем новые пресентсы
-    if (caps_updated) {
+    psiOptions->setPluginOption(constAccSettingList, AccountSettings::serialize(settingsList));
+    // Apply the effective version information to every affected account.
+    if (for_all_acc != for_all_acc_old || previous != as->toString()) {
         if (!for_all_acc && !for_all_acc_old) {
             int acc = getAccountById(acc_id);
             if (acc != -1)
                 QMetaObject::invokeMethod(this, "setNewCaps", Qt::QueuedConnection, Q_ARG(int, acc));
         } else {
-            // Отправляем новые капсы всем активным аккам
             QMetaObject::invokeMethod(this, "setNewCaps", Qt::QueuedConnection, Q_ARG(int, -1));
         }
     }
@@ -311,8 +277,7 @@ bool ClientSwitcherPlugin::outgoingStanza(int account, QDomElement &stanza)
 {
     if (!enabled)
         return false;
-    QString          acc_id = (for_all_acc) ? "all" : psiAccount->getId(account);
-    AccountSettings *as     = getAccountSetting(acc_id);
+    auto *as = AccountSettings::find(settingsList, psiAccount->getId(account), for_all_acc);
     if (!as)
         return false;
 
@@ -364,7 +329,6 @@ void ClientSwitcherPlugin::setApplicationInfoAccessingHost(ApplicationInfoAccess
         def_client_name    = psiInfo->appName();
         def_client_version = psiInfo->appVersion();
         def_caps_node      = psiInfo->appCapsNode();
-        def_caps_version   = psiInfo->appCapsVersion();
         def_os_name        = psiInfo->appOsName();
         def_os_version     = psiInfo->appOsVersion();
     }
@@ -429,71 +393,42 @@ int ClientSwitcherPlugin::getAccountById(const QString &acc_id)
 
 AccountSettings *ClientSwitcherPlugin::getAccountSetting(const QString &acc_id)
 {
-    int cnt = settingsList.size();
-    for (int i = 0; i < cnt; i++) {
-        AccountSettings *as = settingsList.at(i);
-        if (as && as->account_id == acc_id)
-            return as;
-    }
-    return nullptr;
+    return AccountSettings::find(settingsList, acc_id, false);
 }
 
-ClientSwitcherPlugin::UpdateStatus ClientSwitcherPlugin::updateInfo(int account)
+bool ClientSwitcherPlugin::updateInfo(int account)
 {
     if (!enabled || !psiAccount || !psiAccountCtl)
-        return UpdateStatus::Disabled;
+        return false;
 
-    QString acc_id = psiAccount->getId(account);
-    if (acc_id == "-1" || acc_id.isEmpty())
-        return UpdateStatus::NoAccount;
+    const QString id = psiAccount->getId(account);
+    if (id == "-1" || id.isEmpty())
+        return false;
 
-    AccountSettings *as = getAccountSetting(acc_id);
-    if (!as || !as->isValid())
-        return UpdateStatus::NoSettings;
-
-    QVariantMap info = { { "os-name", as->os_name },
-                         { "os-version", as->os_version },
-                         { "client-name", as->client_name },
-                         { "client-version", as->client_version },
-                         { "caps-node", as->caps_node } };
-    psiAccountCtl->setClientVersionInfo(account, info);
-    return UpdateStatus::Ok;
+    const auto *profile = AccountSettings::find(settingsList, id, for_all_acc);
+    // Iris republishes the current presence when the disco payload changes.
+    // Reapplying the status here would also reset per-resource status details.
+    psiAccountCtl->setClientVersionInfo(account, profile ? profile->versionInfo() : QVariantMap {});
+    return true;
 }
 
-/**
- * Отсылка пресентса с новыми капсами от имени указанного аккаунта
- * Если account == -1, то капсы посылаются всем активным аккаунтам
- */
 void ClientSwitcherPlugin::setNewCaps(int account)
 {
-    if (!enabled || !psiAccount || !psiAccountCtl)
+    if (account >= 0) {
+        updateInfo(account);
         return;
-    int acc = account;
-    if (acc == -1)
-        acc = 0;
-    for (;; acc++) {
-        auto ret = updateInfo(acc);
-        if (ret == UpdateStatus::NoAccount)
-            break;
-        if (ret == UpdateStatus::Ok) {
-            QString acc_status = psiAccount->getStatus(acc);
-            if (!acc_status.isEmpty() && acc_status != "offline" && acc_status != "invisible") {
-                // Отсылаем тот же статус, а капсы заменим в outgoingStanza()
-                psiAccountCtl->setStatus(acc, acc_status, psiAccount->getStatusMessage(acc));
-            }
-        }
-        if (account != -1)
-            break;
     }
+    for (int i = 0; updateInfo(i); ++i) { }
 }
 
 // ----------------------- Slots ------------------------------
 void ClientSwitcherPlugin::enableAccountsList(int all_acc_mode)
 {
-    bool all_acc_flag = (all_acc_mode == Qt::Checked) ? true : false;
-    ui_options.cb_accounts->setEnabled(!all_acc_flag);
-    ui_options.cb_accounts->setCurrentIndex(-1);
-    restoreOptionsAcc(-1);
+    const bool shared = all_acc_mode == Qt::Checked;
+    ui_options.cb_accounts->setEnabled(!shared);
+    if (!shared && ui_options.cb_accounts->currentIndex() < 0 && ui_options.cb_accounts->count())
+        ui_options.cb_accounts->setCurrentIndex(0);
+    restoreOptionsAcc(ui_options.cb_accounts->currentIndex());
 }
 
 void ClientSwitcherPlugin::restoreOptionsAcc(int acc_index)
@@ -593,13 +528,11 @@ void ClientSwitcherPlugin::enableClientParams(int mode)
         ui_options.le_clientname->setEnabled(true);
         ui_options.le_clientversion->setEnabled(true);
         ui_options.le_capsnode->setEnabled(true);
-        ui_options.le_capsversion->setEnabled(true);
     } else {
         if (mode == 0) { // default client
             ui_options.le_clientname->setText(def_client_name);
             ui_options.le_clientversion->setText(def_client_version);
             ui_options.le_capsnode->setText(def_caps_node);
-            ui_options.le_capsversion->setText(def_caps_version);
         } else {
             int pres_index = mode - 2;
             if (pres_index >= 0 && pres_index < client_presets.size()) {
@@ -611,6 +544,5 @@ void ClientSwitcherPlugin::enableClientParams(int mode)
         ui_options.le_clientname->setEnabled(false);
         ui_options.le_clientversion->setEnabled(false);
         ui_options.le_capsnode->setEnabled(false);
-        ui_options.le_capsversion->setEnabled(false);
     }
 }

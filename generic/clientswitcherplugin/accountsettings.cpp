@@ -30,7 +30,42 @@ AccountSettings::AccountSettings()
     return;
 }
 
-AccountSettings::AccountSettings(const QString &set_str) { fromString(set_str); }
+AccountSettings::AccountSettings(const QString &set_str) : AccountSettings() { fromString(set_str); }
+
+AccountSettings *AccountSettings::find(const QList<AccountSettings *> &profiles, const QString &id, bool shared)
+{
+    const auto key = shared ? QStringLiteral("all") : id;
+    for (auto *profile : profiles)
+        if (profile && profile->account_id == key)
+            return profile;
+    return nullptr;
+}
+
+QStringList AccountSettings::serialize(const QList<AccountSettings *> &profiles)
+{
+    // Switching modes changes the active profile, never the saved profiles.
+    QStringList saved;
+    for (auto *profile : profiles)
+        if (profile && profile->isValid() && !profile->isEmpty())
+            saved.append(profile->toString());
+    return saved;
+}
+
+QVariantMap AccountSettings::versionInfo() const
+{
+    QVariantMap info;
+    if (!os_name.isNull()) {
+        info.insert("os-name", os_name);
+        info.insert("os-version", os_version);
+    }
+    if (!client_name.isNull() || !client_version.isNull() || !caps_node.isNull()) {
+        info.insert("client-name", client_name);
+        info.insert("client-version", client_version);
+        if (!caps_node.trimmed().isEmpty())
+            info.insert("caps-node", caps_node.trimmed());
+    }
+    return info;
+}
 
 AccountSettings::~AccountSettings() { }
 
@@ -39,7 +74,7 @@ bool AccountSettings::isValid() { return !account_id.isEmpty(); }
 bool AccountSettings::isEmpty()
 {
     if (response_mode == RespAllow && !lock_time_requ) {
-        if (os_name.isNull() && client_name.isEmpty() && caps_node.isEmpty()) {
+        if (os_name.isNull() && client_name.isNull() && client_version.isNull() && caps_node.isNull()) {
             return true;
         }
     }
@@ -131,11 +166,11 @@ void AccountSettings::init()
     account_id     = "";
     response_mode  = RespAllow;
     lock_time_requ = false;
-    os_name        = "";
-    os_version     = "";
-    client_name    = "";
-    client_version = "";
-    caps_node      = "";
+    os_name        = QString();
+    os_version     = QString();
+    client_name    = QString();
+    client_version = QString();
+    caps_node      = QString();
 }
 
 QString AccountSettings::addSlashes(QString &str)

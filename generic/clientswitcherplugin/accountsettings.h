@@ -39,6 +39,9 @@ public:
     bool    isEmpty();
     void    fromString(const QString &);
     QString toString();
+    static AccountSettings *find(const QList<AccountSettings *> &profiles, const QString &id, bool shared);
+    static QStringList serialize(const QList<AccountSettings *> &profiles);
+    QVariantMap versionInfo() const;
     //--
     QString account_id;
     int     response_mode;
