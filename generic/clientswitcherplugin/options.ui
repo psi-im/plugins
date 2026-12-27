@@ -150,6 +150,14 @@
         </layout>
        </item>
        <item>
+        <widget class="QLabel" name="discoPrivacy">
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="text">
+          <string>Restricting version requests for either group hides the client name, version and operating system in public service discovery for everyone. Allowed contacts or groupchats can still request the configured version directly.</string>
+         </property>
+        </widget>
+       </item>
+       <item>
         <widget class="QGroupBox" name="gb_os">
          <property name="enabled">
           <bool>true</bool>

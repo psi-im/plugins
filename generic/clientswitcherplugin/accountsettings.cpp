@@ -67,6 +67,17 @@ QVariantMap AccountSettings::versionInfo() const
     return info;
 }
 
+QVariantMap AccountSettings::discoInfo() const
+{
+    if (!privateDisco())
+        return versionInfo();
+    // One public identity for all recipients. A null QString restores the
+    // host default, so explicitly supply non-null empty version and OS fields.
+    return { { "client-name", QStringLiteral("XMPP") }, { "client-version", QStringLiteral("") },
+             { "os-name", QStringLiteral("") }, { "os-version", QStringLiteral("") },
+             { "caps-node", QStringLiteral("https://xmpp.org/") } };
+}
+
 AccountSettings::~AccountSettings() { }
 
 bool AccountSettings::isValid() { return !account_id.isEmpty(); }

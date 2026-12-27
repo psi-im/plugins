@@ -114,6 +114,8 @@ bool ClientSwitcherPlugin::enable()
         }
     }
 
+    // Also cover accounts already online when the plugin is enabled.
+    setNewCaps(-1);
     return true;
 }
 
@@ -288,8 +290,21 @@ bool ClientSwitcherPlugin::incomingStanza(int account, const QDomElement &iq)
     const bool room = contacts && (contacts->isConference(account, bare) || contacts->isPrivate(account, from)
                                    || !contacts->mucNick(account, bare).isEmpty());
     const int mode = profile->versionMode(room);
-    if (mode == AccountSettings::RespAllow)
-        return false;
+    if (mode == AccountSettings::RespAllow) {
+        if (!profile->privateDisco())
+            return false;
+        // Only the explicitly allowed class gets the configured version.
+        QVariantMap info { { "client-name", def_client_name }, { "client-version", def_client_version },
+                           { "os-name", def_os_name }, { "os-version", def_os_version } };
+        const auto overrides = profile->versionInfo();
+        for (auto it = overrides.cbegin(); it != overrides.cend(); ++it)
+            if (!it.value().toString().isNull())
+                info.insert(it.key(), it.value());
+        QDomDocument doc;
+        if (senderHost)
+            senderHost->sendStanza(account, versionResult(iq, doc, info));
+        return true;
+    }
     if (mode == AccountSettings::RespNotImpl && senderHost) {
         QDomDocument doc;
         senderHost->sendStanza(account, versionError(iq, doc));
@@ -306,8 +321,8 @@ bool ClientSwitcherPlugin::outgoingStanza(int account, QDomElement &stanza)
         return false;
 
     if (stanza.tagName() == "iq" && stanza.attribute("type") == "result") {
-        // QString     s_to = stanza.attribute("to");
-        QStringList send_ver_list;
+        if (as->privateDisco())
+            protectDiscoResult(stanza);
         auto        s_child = stanza.firstChildElement();
         while (!s_child.isNull()) {
             if (s_child.tagName() == "time") {
@@ -426,13 +441,15 @@ bool ClientSwitcherPlugin::updateInfo(int account)
         return false;
 
     const QString id = psiAccount->getId(account);
-    if (id == "-1" || id.isEmpty())
+    if (id == "-1")
         return false;
+    if (id.isEmpty())
+        return true;
 
     const auto *profile = AccountSettings::find(settingsList, id, for_all_acc);
     // Iris republishes the current presence when the disco payload changes.
     // Reapplying the status here would also reset per-resource status details.
-    psiAccountCtl->setClientVersionInfo(account, profile ? profile->versionInfo() : QVariantMap {});
+    psiAccountCtl->setClientVersionInfo(account, profile ? profile->discoInfo() : QVariantMap {});
     return true;
 }
 

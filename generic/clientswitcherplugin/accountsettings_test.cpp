@@ -64,5 +64,45 @@ int main()
         || error.firstChildElement().namespaceURI() != "jabber:iq:version"
         || error.firstChildElement("error").firstChildElement().tagName() != "feature-not-implemented")
         return 12;
+    if (common.discoInfo() != common.versionInfo())
+        return 13;
+    common.room_mode = AccountSettings::RespIgnore;
+    const auto masked = common.discoInfo();
+    if (masked.value("client-name").toString() != "XMPP" || masked.value("caps-node").toString() != "https://xmpp.org/")
+        return 14;
+    for (const auto *key : { "client-version", "os-name", "os-version" }) {
+        const auto value = masked.value(key).toString();
+        if (value.isNull() || !value.isEmpty())
+            return 15;
+    }
+    common.response_mode = AccountSettings::RespNotImpl;
+    common.room_mode = AccountSettings::RespAllow;
+    if (common.discoInfo() != masked)
+        return 16;
+    const auto allowed = versionResult(iq, response, common.versionInfo());
+    const auto query = allowed.firstChildElement("query");
+    if (allowed.attribute("to") != iq.attribute("from") || query.firstChildElement("name").text() != "Shared Client"
+        || query.firstChildElement("version").text() != "1.2" || query.firstChildElement("os").text() != "Shared OS")
+        return 17;
+
+    auto result = doc.createElement("iq");
+    result.setAttribute("type", "result");
+    auto disco = doc.createElementNS("http://jabber.org/protocol/disco#info", "query");
+    result.appendChild(disco);
+    auto identity = doc.createElement("identity");
+    identity.setAttribute("category", "client");
+    identity.setAttribute("name", "XMPP");
+    disco.appendChild(identity);
+    protectDiscoResult(result);
+    if (result.attribute("type") != "result" || !disco.hasChildNodes())
+        return 18;
+    disco.setAttribute("node", "old#hash");
+    auto os = doc.createElement("field");
+    os.setAttribute("var", "os");
+    disco.appendChild(os);
+    protectDiscoResult(result);
+    if (result.attribute("type") != "error" || disco.hasChildNodes() || disco.attribute("node") != "old#hash"
+        || result.firstChildElement("error").firstChildElement().tagName() != "item-not-found")
+        return 19;
     return 0;
 }
