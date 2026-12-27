@@ -98,7 +98,7 @@ void SkinDownload::next()
             finish(tr("Skin package file failed its integrity check: %1").arg(entry.path));
             return;
         }
-        if (entry.path == QLatin1String("skin.skn")) {
+        if (entry.path.endsWith(QLatin1String(".skn"))) {
             QDomDocument doc;
             if (!doc.setContent(bytes) || doc.documentElement().tagName() != QLatin1String("skin")
                 || doc.documentElement().firstChildElement(QStringLiteral("options")).isNull()) {

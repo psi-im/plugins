@@ -154,6 +154,24 @@ B { image: url('images/arrow.png'); }</options.ui.look.css></options></skin>)xml
         QVERIFY(!SkinPackage::installed(corruptData.path(), url));
     }
 
+    void namedAssets()
+    {
+        const QByteArray hash(64, 'a');
+        QVector<SkinPackage::Entry> files;
+        const SkinPackage::Entry skin { QStringLiteral("NativeMac_tt.skn"), 10, hash };
+        const SkinPackage::Entry image { QStringLiteral("images/g_toolbutton/g_tb_close.png"), 10, hash };
+        QVERIFY(SkinPackage::parse(SkinPackage::manifest({skin, image,
+            {QStringLiteral("NativeMac_tt.png"), 10, hash}}), files));
+        for (const auto *bad : { "other.skn", "other.png", "images/../bad.png", "images/CON.png",
+                                 "images/a//b.png", "images/a%2fb.png", "images/a.png?b", "images/a.skn",
+                                 "images/G_toolbutton/g_tb_close.png", "images/x.png\n" }) {
+            QVERIFY2(!SkinPackage::parse(SkinPackage::manifest({skin, image,
+                {QString::fromLatin1(bad), 10, hash}}), files), bad);
+        }
+        const QString wrong = QStringLiteral("images/") + QString(64, QLatin1Char('b')) + QStringLiteral(".png");
+        QVERIFY(!SkinPackage::parse(SkinPackage::manifest({skin, {wrong, 10, hash}}), files));
+    }
+
     void rejectsMissingAndInvalidFiles()
     {
         QTemporaryDir source, output;
