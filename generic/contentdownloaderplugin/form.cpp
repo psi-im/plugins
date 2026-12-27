@@ -31,7 +31,14 @@
 #include <QTextDocument>
 #include <QUrl>
 
-#include "applicationinfoaccessinghost.h"
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSet>
+#include <QStyle>
+#include <memory>
+
 #include "cditemmodel.h"
 #include "contentitem.h"
 #include "form.h"
@@ -53,7 +60,8 @@ Form::Form(QWidget *parent) : QWidget(parent), ui(new Ui::Form), listUrl_(LIST_U
     connect(model, &CDItemModel::dataChanged, this, [this]() { modelSelectedItem(); });
     connect(ui->btnLoadList, &QPushButton::clicked, this, &Form::onBtnLoadListClicked);
     connect(ui->btnInstall, &QPushButton::clicked, this, &Form::onBtnInstallClicked);
-    ui->widgetContent->hide();
+    ui->btnLoadList->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    ui->listStatus->hide();
 }
 
 Form::~Form()
@@ -72,13 +80,12 @@ void Form::setDataDir(const QString &path)
 
 void Form::setCacheDir(const QString &path)
 {
-    // Create directory for caching if not exist
-    tmpDir_ = QDir::toNativeSeparators(QString("%1/tmp-contentdownloader").arg(path));
-
-    QDir dir(tmpDir_);
-    if (!dir.exists()) {
-        dir.mkpath(".");
-    }
+    if (path.isEmpty())
+        return;
+    QDir dir(QDir(path).filePath(QStringLiteral("tmp-contentdownloader")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return;
+    cacheFile_ = dir.filePath(QStringLiteral("catalog.json"));
 
     // Setup disk cache
     QNetworkDiskCache *diskCache = new QNetworkDiskCache(this);
@@ -111,25 +118,48 @@ void Form::onBtnInstallClicked()
     startDownload();
 }
 
+void Form::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (installing_ || refreshing_)
+        return;
+
+    if (listText_.isEmpty() && !cacheFile_.isEmpty()) {
+        QFile file(cacheFile_);
+        if (file.open(QIODevice::ReadOnly)) {
+            const auto cache = QJsonDocument::fromJson(file.readAll()).object();
+            if (acceptList(cache.value(QStringLiteral("list")).toString())) {
+                etag_ = cache.value(QStringLiteral("etag")).toString().toLatin1();
+                checkedAt_ = cache.value(QStringLiteral("checked")).toVariant().toLongLong();
+            }
+        }
+    }
+    constexpr qint64 freshSeconds = 5 * 60;
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    if (listText_.isEmpty() || checkedAt_ <= 0 || checkedAt_ > now || now - checkedAt_ >= freshSeconds)
+        onBtnLoadListClicked();
+}
+
 void Form::onBtnLoadListClicked()
 {
+    if (installing_ || refreshing_)
+        return;
+    refreshing_ = true;
     ui->btnLoadList->setEnabled(false);
-    toDownload_.clear();
-    ui->btnInstall->setEnabled(false);
-    QString         url(LIST_URL);
-    QNetworkRequest request(url);
+    ui->listStatus->setText(listText_.isEmpty() ? tr("Loading content list…") : tr("Checking for updates…"));
+    ui->listStatus->show();
+
+    QNetworkRequest request { QUrl(listUrl_) };
     request.setRawHeader("User-Agent", "Content Downloader Plugin (Psi)");
-    QNetworkReply *reply = nam_->get(request);
-
-    // State of progress
-    connect(reply, &QNetworkReply::downloadProgress, this, &Form::downloadContentProgress);
-
-    // Content list have beign downloaded
-    connect(reply, &QNetworkReply::finished, this, &Form::downloadContentListFinished);
-
-    ui->progressBar->show();
-    ui->progressBar->setFormat(url.section(QDir::separator(), -1) + " %v Kb (%p%)");
-    ui->progressBar->setMaximum(int(reply->size()));
+    // Keep the validated catalog separate from the preview HTTP cache.
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    request.setTransferTimeout(15000);
+#endif
+    if (!etag_.isEmpty())
+        request.setRawHeader("If-None-Match", etag_);
+    connect(nam_->get(request), &QNetworkReply::finished, this, &Form::downloadContentListFinished);
 }
 
 void Form::changeEvent(QEvent *e)
@@ -144,19 +174,23 @@ void Form::changeEvent(QEvent *e)
     }
 }
 
-void Form::parseContentList(const QString &text)
+bool Form::acceptList(const QString &text)
 {
-    CDItemModel *model    = static_cast<CDItemModel *>(ui->treeView->model());
-    int          position = 0;
+    if (text.trimmed().isEmpty() || text.contains(QChar::ReplacementCharacter))
+        return false;
+    if (text == listText_)
+        return true;
+
+    auto model = std::make_unique<CDItemModel>();
+    int position = 0;
 
     QStringList        list;
     QRegularExpression rx("\\[([^\\]]*)\\]([^\\[]*)");
 
     while (position < text.length()) {
         auto match = rx.match(text, position);
-        if (!match.hasMatch()) {
-            break;
-        }
+        if (!match.hasMatch() || match.capturedStart() != position)
+            return false;
 
         QString group;
         QString name;
@@ -168,7 +202,7 @@ void Form::parseContentList(const QString &text)
         for (int i = list.size() - 1; i >= 0; i--) {
             QString left, right;
             left  = list[i].section("=", 0, 0).trimmed();
-            right = list[i].section("=", 1, 1).trimmed();
+            right = list[i].section("=", 1).trimmed();
             if (left == "name") {
                 name = right;
             } else if (left == "url") {
@@ -178,43 +212,97 @@ void Form::parseContentList(const QString &text)
             }
         }
         position = match.capturedEnd();
-        if (name.isEmpty() || group.isEmpty()) {
-            continue;
-        }
-
+        const QUrl source(url);
+        static const QRegularExpression groupName(QStringLiteral("^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$"));
+        if (name.isEmpty() || !groupName.match(group).hasMatch() || !source.isValid()
+            || source.scheme() != QLatin1String("https") || source.host().isEmpty() || source.fileName().isEmpty())
+            return false;
         model->addRecord(group, name, url, html);
     }
+
+    listText_ = text;
+    pending_ = model.release();
+    pending_->setParent(this);
+    // The install queue borrows pointers from the current model.
+    if (!installing_)
+        applyList();
+    return true;
 }
 
-void Form::downloadContentListProgress(qint64 bytesReceived, qint64 bytesTotal)
+void Form::applyList()
 {
-    ui->progressBar->setMaximum(int(bytesTotal / 1024));
-    ui->progressBar->setValue(int(bytesReceived / 1024));
+    auto *view = ui->treeView;
+    auto *model = static_cast<CDItemModel *>(view->model());
+    QSet<QString> checked, expanded;
+    QString current;
+    // A leaf follows its URL across renames. Groups use their full tree path.
+    auto visit = [&](auto &&self, const QModelIndex &parent, const QString &prefix, bool restore) -> void {
+        for (int i = 0; i < model->rowCount(parent); ++i) {
+            const auto index = model->index(i, 0, parent);
+            auto *item = static_cast<ContentItem *>(index.internalPointer());
+            const bool group = item->url().isEmpty();
+            const QString key = group ? prefix + '/' + item->name() : item->url();
+            if (restore) {
+                if (group && expanded.contains(key))
+                    view->expand(index);
+                if (!group && checked.contains(key))
+                    model->setData(index, Qt::Checked, Qt::CheckStateRole);
+                if (current == key)
+                    view->setCurrentIndex(index);
+            } else {
+                if (group && view->isExpanded(index))
+                    expanded.insert(key);
+                if (!group && item->toInstall())
+                    checked.insert(key);
+                if (view->currentIndex() == index)
+                    current = key;
+            }
+            if (group)
+                self(self, index, key, restore);
+        }
+    };
+    visit(visit, {}, {}, false);
+    modelSelectionChanged({}, {});
+    toDownload_.clear();
+    model->replaceRecords(*pending_);
+    delete pending_;
+    pending_ = nullptr;
+    visit(visit, {}, {}, true);
+    modelSelectedItem();
+}
+
+void Form::saveList()
+{
+    if (cacheFile_.isEmpty())
+        return;
+    const QJsonObject cache { { QStringLiteral("list"), listText_ },
+                              { QStringLiteral("etag"), QString::fromLatin1(etag_) },
+                              { QStringLiteral("checked"), double(checkedAt_) } };
+    const auto data = QJsonDocument(cache).toJson(QJsonDocument::Compact);
+    QSaveFile file(cacheFile_);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+        qWarning() << "Content Downloader: failed to save catalog" << file.errorString();
 }
 
 void Form::downloadContentListFinished()
 {
-    QNetworkReply *reply = static_cast<QNetworkReply *>(sender());
-    ui->progressBar->hide();
-
-    // Occurs erros
-    if (reply->error() != QNetworkReply::NoError) {
-        qDebug() << "Content Downloader Plugin:" << reply->errorString();
-        ui->progressBar->hide();
-        ui->btnInstall->setEnabled(false);
-        reply->close();
+    auto *reply = static_cast<QNetworkReply *>(sender());
+    reply->deleteLater();
+    refreshing_ = false;
+    ui->btnLoadList->setEnabled(!installing_);
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const bool unchanged = status == 304 && !listText_.isEmpty();
+    if (reply->error() != QNetworkReply::NoError
+        || (!unchanged && (status != 200 || !acceptList(QString::fromUtf8(reply->readAll()))))) {
+        ui->listStatus->setText(listText_.isEmpty() ? tr("Could not load the content list. Click Refresh to retry.")
+                                                   : tr("Could not refresh the content list. Showing the saved copy."));
         return;
     }
-
-    // No error
-    ui->widgetContent->show();
-    ui->widgetLoadList->hide();
-    parseContentList(reply->readAll());
-    reply->close();
-    ui->btnInstall->setEnabled(false);
-    CDItemModel *model = static_cast<CDItemModel *>(ui->treeView->model());
-    model->update();
-    ui->treeView->reset();
+    if (!unchanged || reply->hasRawHeader("ETag"))
+        etag_ = reply->rawHeader("ETag");
+    checkedAt_ = QDateTime::currentSecsSinceEpoch();
+    saveList();
+    ui->listStatus->hide();
 }
 
 void Form::downloadContentProgress(qint64 bytesReceived, qint64 bytesTotal)
@@ -327,7 +415,9 @@ void Form::startDownload()
     if (toDownload_.isEmpty()) {
         installing_ = false;
         ui->treeView->setEnabled(true);
-        ui->btnLoadList->setEnabled(true);
+        ui->btnLoadList->setEnabled(!refreshing_);
+        if (pending_)
+            applyList();
         ui->progressBar->hide();
         modelSelectedItem();
         return;

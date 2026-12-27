@@ -283,3 +283,11 @@ void CDItemModel::update()
         }
     }
 }
+
+void CDItemModel::replaceRecords(CDItemModel &source)
+{
+    beginResetModel();
+    qSwap(rootItem_, source.rootItem_);
+    endResetModel();
+    update();
+}
