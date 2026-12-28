@@ -147,7 +147,7 @@ AutoReply::AutoReply()
     DisableForAcc       = "";
     DisableForAccWidget = nullptr;
     resetWidget         = nullptr;
-    DisableFor       = "juick@juick.com\npsi-dev@conference.jabber.ru\njubo@nologin.ru\njabrss@cmeerw.net\nrss2jabber."
+    DisableFor       = "juick@juick.com\npsi@conference.psi-im.org\njubo@nologin.ru\njabrss@cmeerw.net\nrss2jabber."
                        "com\nbot.talk.google.com\nbot.rambler.ru\nnotify@planary.ru\nwebtoim@gmail.com\nwebtoim1@gmail."
                        "com\narx-bot-11@onblabla.ru\nen2ru@jtalk.ru\nru2en@jtalk.ru\ngluxi@inhex.net\nisida@xmpp.ru\ntwitter."
                        "tweet.im\nrss@isida-bot.com\nhuti.ua@gmail.com";
