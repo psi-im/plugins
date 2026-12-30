@@ -18,7 +18,7 @@
  */
 
 #include "model.h"
-#include <QRegularExpression>
+#include <utility>
 
 Model::Model(const QStringList &watchedJids_, const QStringList &Sounds_, const QStringList &enabledJids_,
              QObject *parent) :
@@ -26,10 +26,15 @@ Model::Model(const QStringList &watchedJids_, const QStringList &Sounds_, const 
 {
     headers << tr("") << tr("Watch for JIDs") << tr("Sounds (if empty default sound will be used)") << tr("") << tr("");
 
+    // Legacy profiles may contain lists of different lengths.
+    while (sounds.size() < watchedJids.size())
+        sounds.append(QString());
+    while (enabledJids.size() < watchedJids.size())
+        enabledJids.append(QStringLiteral("true"));
     tmpWatchedJids_ = watchedJids;
     tmpSounds_      = sounds;
 
-    for (const auto &enabledJid : enabledJids_) {
+    for (const auto &enabledJid : std::as_const(enabledJids)) {
         tmpEnabledJids_ << (enabledJid == "true" ? true : false);
     }
 }
@@ -224,7 +229,7 @@ void Model::addRow(const QString &jid)
 
 void Model::deleteRow(const QString &jid)
 {
-    int index = watchedJids.indexOf(QRegularExpression(jid, QRegularExpression::CaseInsensitiveOption));
+    int index = indexByJid(jid);
     if (index == -1)
         return;
     watchedJids.removeAt(index);
@@ -251,7 +256,7 @@ QString Model::statusByJid(const QString &jid) const { return statuses.value(jid
 QString Model::soundByJid(const QString &jid) const
 {
     QString sound;
-    int     index = watchedJids.indexOf(QRegularExpression(jid, QRegularExpression::CaseInsensitiveOption));
+    int     index = indexByJid(jid);
     if (index < sounds.size() && index != -1)
         sound = sounds.at(index);
 
@@ -260,7 +265,31 @@ QString Model::soundByJid(const QString &jid) const
 
 int Model::indexByJid(const QString &jid) const
 {
-    return watchedJids.indexOf(QRegularExpression(jid, QRegularExpression::CaseInsensitiveOption));
+    for (int i = 0; i < watchedJids.size(); ++i)
+        if (watchedJids.at(i).compare(jid, Qt::CaseInsensitive) == 0)
+            return i;
+    return -1;
+}
+
+bool Model::watched(ContactSettingsAccessingHost *host, int account, const QString &jid) const
+{
+    if (host && !jid.contains('/')) {
+        const auto value = host->contactOption(account, jid, QStringLiteral("watch-presence"));
+        if (value.isValid())
+            return value.toBool();
+    }
+    return enabledJids.value(indexByJid(jid)) == QLatin1String("true");
+}
+
+bool Model::setOverride(ContactSettingsAccessingHost *host, int account, const QString &jid, bool enabled) const
+{
+    if (!host || jid.isEmpty() || jid.contains('/'))
+        return false;
+    // Return to inheritance when the requested state matches the shared list.
+    const bool shared = watched(nullptr, account, jid);
+    return host->setContactOption(account, jid, QStringLiteral("watch-presence"),
+                                  shared == enabled ? QVariant() : QVariant(enabled),
+                                  ContactSettingsAccessingHost::Lifetime::Persistent);
 }
 
 QStringList Model::getWatchedJids() const { return watchedJids; }

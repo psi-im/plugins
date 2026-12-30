@@ -291,7 +291,7 @@ What is three times four?
             </sizepolicy>
            </property>
            <property name="text">
-            <string>View Log</string>
+            <string>View legacy log</string>
            </property>
           </widget>
          </item>
@@ -384,7 +384,7 @@ What is three times four?
        <item>
         <widget class="QCheckBox" name="cb_log_history">
          <property name="text">
-          <string>Log blocked messages to contact's history</string>
+          <string>Keep blocked direct messages in contact history for 7 days (if history is enabled)</string>
          </property>
         </widget>
        </item>

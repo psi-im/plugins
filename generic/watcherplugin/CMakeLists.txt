@@ -106,3 +106,6 @@ install(
     ${PLUGINS_INSTALL_PATH}
     COMPONENT plugins
 )
+
+add_executable(watcher_settings_test EXCLUDE_FROM_ALL tests/settings.cpp model.cpp model.h)
+target_link_libraries(watcher_settings_test PRIVATE Qt${QT_DEFAULT_MAJOR_VERSION}::Core)

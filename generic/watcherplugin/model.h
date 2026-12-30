@@ -20,7 +20,9 @@
 #ifndef MODEL_H
 #define MODEL_H
 
+#include "contactsettingsaccessor.h"
 #include <QAbstractTableModel>
+#include <QMap>
 #include <QSet>
 #include <QStringList>
 
@@ -50,6 +52,8 @@ public:
     QString               statusByJid(const QString &jid) const;
     QString               soundByJid(const QString &jid) const;
     int                   indexByJid(const QString &jid) const;
+    bool watched(ContactSettingsAccessingHost *host, int account, const QString &jid) const;
+    bool setOverride(ContactSettingsAccessingHost *host, int account, const QString &jid, bool enabled) const;
     QStringList           getWatchedJids() const;
     QStringList           getSounds() const;
     QStringList           getEnabledJids() const;

@@ -1,3 +1,7 @@
+2026-12-30
+v0.4.8
+  * Allow account-specific presence watching while retaining shared sounds and profile rules. Match contact addresses literally.
+
 2024-03-19
 v0.4.7
   + added initial Qt6 support

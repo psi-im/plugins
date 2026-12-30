@@ -20,7 +20,7 @@
 #include <QAction>
 #include <QDomElement>
 #include <QFileDialog>
-#include <QHash>
+#include <QSet>
 #include <QRegularExpression>
 
 #include "edititemdlg.h"
@@ -37,6 +37,7 @@
 #include "applicationinfoaccessor.h"
 #include "contactinfoaccessinghost.h"
 #include "contactinfoaccessor.h"
+#include "contactsettingsaccessor.h"
 #include "iconfactoryaccessinghost.h"
 #include "iconfactoryaccessor.h"
 #include "menuaccessor.h"
@@ -50,8 +51,6 @@
 #include "soundaccessor.h"
 #include "stanzafilter.h"
 #include "toolbariconaccessor.h"
-
-#define constVersion "0.4.6"
 
 #define constSoundFile "sndfl"
 #define constInterval "intrvl"
@@ -76,6 +75,7 @@ class Watcher : public QObject,
                 public IconFactoryAccessor,
                 public ApplicationInfoAccessor,
                 public ActiveTabAccessor,
+                public ContactSettingsAccessor,
                 public ContactInfoAccessor,
                 public AccountInfoAccessor,
                 public SoundAccessor,
@@ -84,9 +84,10 @@ class Watcher : public QObject,
     Q_PLUGIN_METADATA(IID "com.psi-plus.Watcher" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin PopupAccessor OptionAccessor StanzaFilter IconFactoryAccessor AccountInfoAccessor
                      PluginInfoProvider MenuAccessor ApplicationInfoAccessor ActiveTabAccessor ContactInfoAccessor
-                         SoundAccessor ToolbarIconAccessor)
+                         SoundAccessor ToolbarIconAccessor ContactSettingsAccessor)
 public:
     Watcher();
+    void setContactSettingsAccessingHost(ContactSettingsAccessingHost *host) override { settings_ = host; }
     virtual QString  name() const;
     virtual QWidget *options();
     virtual bool     enable();
@@ -114,7 +115,10 @@ public:
     QList<QVariantHash> getButtonParam() { return QList<QVariantHash>(); }
     QAction            *getAction(QObject *parent, int account, const QString &contact);
 
-    QAction *createAction(QObject *parent, const QString &contact);
+    QAction *createAction(QObject *parent, int account, const QString &contact);
+    void refreshActions();
+    bool watched(int account, const QString &jid) const;
+    ContactSettingsAccessingHost *settings_ = nullptr;
 
 private:
     OptionAccessingHost          *psiOptions;
@@ -136,7 +140,7 @@ private:
     bool                      disableSnd;
     bool                      disablePopupDnd;
     int                       popupId;
-    QHash<QString, QAction *> actions_;
+    QSet<QAction *> actions_;
     bool                      showInContext_ = true;
 
     bool checkWatchedItem(const QString &from, const QString &body, WatchedItem *wi);
@@ -158,7 +162,6 @@ private slots:
     void editCurrentItem(const QString &setting);
     void timeOut();
     void actionActivated();
-    void removeFromActions(QObject *object);
 };
 
 Watcher::Watcher() :
@@ -310,6 +313,7 @@ void Watcher::applyOptions()
     psiOptions->setPluginOption(constDisablePopupDnd, QVariant(disablePopupDnd));
 
     model_->apply();
+    refreshActions();
     psiOptions->setPluginOption(constEnabledJids, QVariant(model_->getEnabledJids()));
     psiOptions->setPluginOption(constJids, QVariant(model_->getWatchedJids()));
     psiOptions->setPluginOption(constSndFiles, QVariant(model_->getSounds()));
@@ -357,29 +361,18 @@ bool Watcher::incomingStanza(int acc, const QDomElement &stanza)
             if (from.isEmpty())
                 return false;
 
-            bool find  = false;
-            int  index = model_->indexByJid(from);
-            if (index >= 0) {
-                if (model_->getEnabledJids().at(index) == "true") {
-                    find = true;
-                }
-            } else {
-                from  = from.split("/").takeFirst();
-                index = model_->indexByJid(from);
-                if (index >= 0) {
-                    if (model_->getEnabledJids().at(index) == "true") {
-                        find = true;
-                    }
-                }
-            }
-            if (find) {
+            // A resource-specific profile rule still has priority.
+            if (from.contains('/') && model_->indexByJid(from) < 0)
+                from = from.section('/', 0, 0);
+            if (watched(acc, from)) {
+                const auto statusKey = QString::number(acc) + ':' + from;
                 QString status = stanza.firstChildElement("show").text();
                 if (status.isEmpty()) {
                     if (stanza.attribute("type") == "unavailable") {
                         status = "offline";
                     } else {
                         status = "online";
-                        if (model_->statusByJid(from) != status
+                        if (model_->statusByJid(statusKey) != status
                             && psiOptions->getGlobalOption("options.ui.notifications.sounds.enable").toBool()) {
                             QString snd = model_->soundByJid(from);
                             if (snd.isEmpty())
@@ -388,8 +381,8 @@ bool Watcher::incomingStanza(int acc, const QDomElement &stanza)
                         }
                     }
                 }
-                if (model_->statusByJid(from) != status) {
-                    model_->setStatusForJid(from, status);
+                if (model_->statusByJid(statusKey) != status) {
+                    model_->setStatusForJid(statusKey, status);
                     status[0]          = status[0].toUpper();
                     from               = stanza.attribute("from"); // нужно быть уверенным, что у нас полный джид
                     const QString bare = from.split("/").first();
@@ -492,59 +485,63 @@ void Watcher::setAccountInfoAccessingHost(AccountInfoAccessingHost *host) { accI
 
 void Watcher::setSoundAccessingHost(SoundAccessingHost *host) { sound_ = host; }
 
-QAction *Watcher::createAction(QObject *parent, const QString &contact)
+bool Watcher::watched(int account, const QString &jid) const
 {
-    QStringList jids = model_->getWatchedJids();
-    QAction    *action;
-    if (jids.contains(contact, Qt::CaseInsensitive) && model_->jidEnabled(contact)) {
-        action = new QAction(QIcon(":/icons/watcher_on.png"), tr("Don't watch for JID"), parent);
-        action->setProperty("watch", QVariant(true));
-    } else {
-        action = new QAction(QIcon(":/icons/watcher.png"), tr("Watch for JID"), parent);
-        action->setProperty("watch", QVariant(false));
+    return model_->watched(settings_, account, jid);
+}
+
+void Watcher::refreshActions()
+{
+    for (auto *action : std::as_const(actions_)) {
+        const auto jid = action->property("jid").toString();
+        const bool active = watched(action->property("account").toInt(), jid);
+        const bool local = settings_ && !jid.contains('/');
+        action->setIcon(QIcon(active ? ":/icons/watcher_on.png" : ":/icons/watcher.png"));
+        action->setText(local ? (active ? tr("Stop watching on this account") : tr("Watch on this account"))
+                              : (active ? tr("Don't watch for JID") : tr("Watch for JID")));
     }
+}
 
-    action->setProperty("jid", contact);
-    connect(action, SIGNAL(triggered()), SLOT(actionActivated()));
-
+QAction *Watcher::createAction(QObject *parent, int account, const QString &contact)
+{
+    // A direct chat toolbar can receive a full JID. Preserve explicit
+    // resource rules and private room identities without folding them.
+    QString target = contact;
+    if (settings_ && contact.contains('/') && model_->indexByJid(contact) < 0
+        && !contactInfo->isPrivate(account, contact) && !contactInfo->isConference(account, contact.section('/', 0, 0)))
+        target = contact.section('/', 0, 0);
+    auto *action = new QAction(parent);
+    action->setProperty("jid", target);
+    action->setProperty("account", account);
+    actions_.insert(action);
+    connect(action, &QObject::destroyed, this, [this, action] { actions_.remove(action); });
+    connect(action, &QAction::triggered, this, &Watcher::actionActivated);
+    refreshActions();
     return action;
 }
 
-QAction *Watcher::getAction(QObject *parent, int /*account*/, const QString &contact)
+QAction *Watcher::getAction(QObject *parent, int account, const QString &contact)
 {
-    if (!enabled) {
-        return nullptr;
-    }
-
-    if (!actions_.contains(contact)) {
-        QAction *action = createAction(parent, contact);
-        connect(action, SIGNAL(destroyed(QObject *)), SLOT(removeFromActions(QObject *)));
-        actions_[contact] = action;
-    }
-    return actions_[contact];
+    return enabled ? createAction(parent, account, contact) : nullptr;
 }
 
 void Watcher::actionActivated()
 {
-    QAction *action = qobject_cast<QAction *>(sender());
-    if (action->property("watch").toBool()) {
-        action->setProperty("watch", QVariant(false));
-        action->setIcon(QIcon(":/icons/watcher.png"));
-        action->setText(tr("Watch for JID"));
-        model_->setJidEnabled(action->property("jid").toString(), false);
+    auto *action = qobject_cast<QAction *>(sender());
+    const auto jid = action->property("jid").toString();
+    const int account = action->property("account").toInt();
+    const bool enable = !watched(account, jid);
+    if (settings_ && !jid.contains('/')) {
+        model_->setOverride(settings_, account, jid, enable);
     } else {
-        action->setProperty("watch", QVariant(true));
-        action->setIcon(QIcon(":/icons/watcher_on.png"));
-        action->setText(tr("Don't watch for JID"));
-        model_->setJidEnabled(action->property("jid").toString(), true);
+        model_->setJidEnabled(jid, enable);
+        model_->apply();
+        psiOptions->setPluginOption(constEnabledJids, QVariant(model_->getEnabledJids()));
+        psiOptions->setPluginOption(constJids, QVariant(model_->getWatchedJids()));
+        psiOptions->setPluginOption(constSndFiles, QVariant(model_->getSounds()));
     }
-    model_->apply();
-    psiOptions->setPluginOption(constEnabledJids, QVariant(model_->getEnabledJids()));
-    psiOptions->setPluginOption(constJids, QVariant(model_->getWatchedJids()));
-    psiOptions->setPluginOption(constSndFiles, QVariant(model_->getSounds()));
+    refreshActions();
 }
-
-void Watcher::removeFromActions(QObject *object) { actions_.remove(object->property("jid").toString()); }
 
 void Watcher::playSound(const QString &f) { sound_->playSound(f); }
 
@@ -610,13 +607,13 @@ QList<QVariantHash> Watcher::getAccountMenuParam() { return QList<QVariantHash>(
 
 QList<QVariantHash> Watcher::getContactMenuParam() { return QList<QVariantHash>(); }
 
-QAction *Watcher::getContactAction(QObject *p, int /*account*/, const QString &jid)
+QAction *Watcher::getContactAction(QObject *p, int account, const QString &jid)
 {
     if (!enabled || !showInContext_) {
         return nullptr;
     }
 
-    return createAction(p, jid);
+    return createAction(p, account, jid);
 }
 
 void Watcher::addItemAct()
@@ -685,8 +682,9 @@ QString Watcher::pluginInfo()
     return tr("This plugin is designed to monitor the status of specific roster "
               "contacts, as well as for substitution of standard sounds of "
               "incoming messages.\n"
-              "On the first tab set up a list of contacts for the status of "
-              "which is monitored. When the status of such contacts changes a "
+              "The contact menu overrides presence watching for one account. "
+              "The first tab sets profile defaults for contacts whose status "
+              "is monitored. When the status of such contacts changes a "
               "popup window will be shown"
               " and when the status changes to online a custom sound can be "
               "played."
