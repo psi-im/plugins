@@ -113,7 +113,6 @@ jobs:
             extendedmenuplugin
             extendedoptionsplugin
             gomokugameplugin
-            historykeeperplugin
             imageplugin
             imagepreviewplugin
             jabberdiskplugin

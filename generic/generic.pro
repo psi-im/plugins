@@ -13,7 +13,6 @@ enummessagesplugin \
 extendedmenuplugin \
 extendedoptionsplugin \
 gomokugameplugin \
-historykeeperplugin \
 imageplugin \
 imagepreviewplugin \
 jabberdiskplugin \

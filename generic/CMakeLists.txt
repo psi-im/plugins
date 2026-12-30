@@ -15,7 +15,6 @@ set( plugins_list
     extendedmenuplugin
     extendedoptionsplugin
     gomokugameplugin
-    historykeeperplugin
     imageplugin
     imagepreviewplugin
     jabberdiskplugin
