@@ -1,3 +1,7 @@
+2026-12-30
+v0.3.4
+  * Use the current Psi conference address in the default auto-reply exclusion list.
+
 2024-03-19
 v0.3.3
   + added initial Qt6 support
