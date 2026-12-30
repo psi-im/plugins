@@ -18,6 +18,8 @@
  */
 
 #include <QAction>
+#include <QDir>
+#include <QFile>
 #include <QIcon>
 #include <QLabel>
 #include <QTextEdit>
@@ -110,15 +112,16 @@ void HistoryKeeperPlugin::removeHistory()
     if (!enabled)
         return;
 
-    QString historyDir(appInfo->appHistoryDir());
-    for (auto jid : std::as_const(contacts)) {
-        jid              = nameToFilename(jid);
-        QString fileName = historyDir + QDir::separator() + jid;
-        QFile   file(fileName);
-        if (file.open(QIODevice::ReadWrite)) {
-            qDebug("Removing file %s", qPrintable(fileName));
-            file.remove();
-        }
+    const QString path = appInfo->appHistoryDir();
+    if (path.isEmpty())
+        return;
+    const QDir historyDir(path);
+    for (const auto &jid : std::as_const(contacts)) {
+        QFile file(historyDir.filePath(nameToFilename(jid)));
+        if (!file.exists())
+            continue;
+        if (!file.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !file.remove())
+            qWarning("History Keeper could not remove a legacy history file");
     }
 }
 
@@ -155,15 +158,18 @@ QWidget *HistoryKeeperPlugin::options()
     for (auto const &contact : std::as_const(contacts)) {
         text += contact + "\n";
     }
-    contactsWidget->setText(text);
+    contactsWidget->setPlainText(text);
 
     QLabel *wikiLink = new QLabel(
         tr("<a href=\"https://psi-im.org/wiki/doku.php?id=en:plugins#history_keeper_plugin\">Wiki (Online)</a>"));
     wikiLink->setOpenExternalLinks(true);
 
-    layout->addWidget(new QLabel(tr("Remove history for contacts:")));
+    layout->addWidget(new QLabel(tr("Remove legacy .history files for these contacts:")));
     layout->addWidget(contactsWidget);
-    layout->addWidget(new QLabel());
+    auto *notice = new QLabel(tr("This list applies to all accounts in this profile. "
+                                 "SQLite history (history.db) and server archives are unaffected."));
+    notice->setWordWrap(true);
+    layout->addWidget(notice);
     layout->addWidget(wikiLink);
 
     return options;
@@ -218,7 +224,7 @@ void HistoryKeeperPlugin::restoreOptions()
     for (const QString &contact : std::as_const(contacts)) {
         text += contact + "\n";
     }
-    contactsWidget->setText(text);
+    contactsWidget->setPlainText(text);
 }
 
 void HistoryKeeperPlugin::setApplicationInfoAccessingHost(ApplicationInfoAccessingHost *host) { appInfo = host; }
@@ -233,7 +239,7 @@ QList<QVariantHash> HistoryKeeperPlugin::getContactMenuParam() { return QList<QV
 
 QAction *HistoryKeeperPlugin::getContactAction(QObject *p, int /*acc*/, const QString &jid)
 {
-    QAction *act = new QAction(icoHost->getIcon("psi/clearChat"), tr("Clear history on exit"), p);
+    QAction *act = new QAction(icoHost->getIcon("psi/clearChat"), tr("Clear legacy .history file on exit"), p);
     act->setCheckable(true);
     act->setChecked(contacts.contains(jid));
     act->setProperty("jid", jid);
@@ -244,9 +250,8 @@ QAction *HistoryKeeperPlugin::getContactAction(QObject *p, int /*acc*/, const QS
 
 QString HistoryKeeperPlugin::pluginInfo()
 {
-    return tr("This plugin is designed to remove the history of selected contacts when the Psi is closed.\n"
-              "You can select or deselect a contact for history removal from the context menu of a contact or via the "
-              "plugin options.");
+    return tr("Remove selected contacts’ legacy .history files when Psi exits or the plugin is disabled. "
+              "The list applies to the whole profile. SQLite history and server archives are unaffected.");
 }
 
 #include "historykeeperplugin.moc"
