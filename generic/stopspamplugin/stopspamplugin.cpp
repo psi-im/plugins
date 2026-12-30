@@ -38,6 +38,7 @@
 #include "stanzasender.h"
 #include "stanzasendinghost.h"
 
+#include "approvals.h"
 #include "challengeanswer.h"
 #include "deferredstanzasender.h"
 #include "model.h"
@@ -88,14 +89,16 @@ class StopSpam : public QObject,
                  public IconFactoryAccessor,
                  public PluginInfoProvider,
                  public EventFilter,
+                 public ContactSettingsAccessor,
                  public ContactInfoAccessor {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.StopSpam" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin OptionAccessor StanzaSender StanzaFilter AccountInfoAccessor ApplicationInfoAccessor
-                     PopupAccessor IconFactoryAccessor PluginInfoProvider EventFilter ContactInfoAccessor)
+                     PopupAccessor IconFactoryAccessor PluginInfoProvider EventFilter ContactInfoAccessor ContactSettingsAccessor)
 
 public:
     StopSpam();
+    void setContactSettingsAccessingHost(ContactSettingsAccessingHost *host) override { approvals.host = host; }
     virtual QString  name() const;
     virtual QWidget *options();
     virtual bool     enable();
@@ -149,7 +152,13 @@ private:
 
     QString      Question;  // вопрос
     QString      Answer;    // ответ
-    QStringList Unblocked;
+    StopSpamApprovals::Store approvals;
+    QStringList Unblocked; // Old entries remain recoverable until the shared reset.
+    bool approved(int account, const QString &jid) const
+    {
+        const auto key = peerKey(account, jid);
+        return !key.isEmpty() && approvals.contains(account, jid, Unblocked.contains(key));
+    }
     QString extraQuestions;
     StopSpamChallenge::Questions questions;
 
@@ -161,10 +170,12 @@ private:
     void allow(int account, const QString &jid)
     {
         const auto key = peerKey(account, jid);
-        if (key.isEmpty() || Unblocked.contains(key))
+        if (key.isEmpty() || approved(account, jid))
             return;
-        Unblocked.append(key);
-        psiOptions->setPluginOption(constUnblocked, Unblocked);
+        if (!approvals.save(account, jid)) {
+            Unblocked.append(key);
+            psiOptions->setPluginOption(constUnblocked, Unblocked);
+        }
         psiOptions->setPluginOption(constLastUnblock, QDate::currentDate().toString("yyyyMMdd"));
     }
 
@@ -265,7 +276,14 @@ bool StopSpam::enable()
             psiOptions->getPluginOption(constLastUnblock, QVariant(QDate::currentDate().toString("yyyyMMdd")))
                 .toString(),
             "yyyyMMdd");
-        if (!Unblocked.isEmpty() && luTime.daysTo(QDate::currentDate()) > 3) {
+        const auto generationKey = QStringLiteral("approval-generation");
+        approvals.generation = psiOptions->getPluginOption(generationKey, QString()).toString();
+        const bool reset = StopSpamApprovals::expired(luTime, QDate::currentDate());
+        if (approvals.host && (reset || approvals.generation.isEmpty())) {
+            approvals.generation = QUuid::createUuid().toString();
+            psiOptions->setPluginOption(generationKey, approvals.generation);
+        }
+        if (reset && !Unblocked.isEmpty()) {
             Unblocked.clear();
             psiOptions->setPluginOption(constUnblocked, QVariant(Unblocked));
         }
@@ -456,11 +474,15 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
     if (enabled) {
         if (stanza.tagName() == "iq") {
             QDomElement query = stanza.firstChildElement("query");
-            if (!Unblocked.isEmpty() && !query.isNull() && query.namespaceURI() == "jabber:iq:roster") {
+            if ((approvals.host || !Unblocked.isEmpty()) && !query.isNull() && query.namespaceURI() == "jabber:iq:roster") {
                 const auto roster = accInfoHost->getRoster(account);
                 bool changed = false;
-                for (const auto &jid : roster)
+                for (const auto &jid : roster) {
+                    if (jid == QLatin1String("-1"))
+                        continue;
+                    approvals.remove(account, jid);
                     changed |= Unblocked.removeAll(peerKey(account, jid)) > 0;
+                }
                 if (changed)
                     psiOptions->setPluginOption(constUnblocked, Unblocked);
             }
@@ -532,7 +554,7 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
         if (Roster.contains(valF, Qt::CaseInsensitive))
             return false;
 
-        if (Unblocked.contains(peerKey(account, valF)))
+        if (approved(account, valF))
             return false;
 
         bool findRule = false;
@@ -878,7 +900,7 @@ bool StopSpam::processMuc(int account, const QDomElement &stanza)
         if (find)
             return false;
 
-        if (Unblocked.contains(peerKey(account, valF)))
+        if (approved(account, valF))
             return false;
 
         for (int i = 0; i < Jids.size(); i++) {

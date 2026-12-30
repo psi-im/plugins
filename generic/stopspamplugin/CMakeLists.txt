@@ -51,6 +51,7 @@ set( _HDRS
     model.h
     viewer.h
     typeaheadfind.h
+    approvals.h
     deferredstanzasender.h
 )
 set( _SRCS

@@ -1,3 +1,7 @@
+2026-12-30
+v0.6.2
+  * Store direct approvals in account contact settings. Preserve shared reset timing and separate room nicknames.
+
 2026-12-27
 v0.6.1
   * Separate approvals by account and check messages with empty rosters. Support random questions and multiple answers. Keep log windows on screen.

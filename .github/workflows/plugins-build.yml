@@ -144,6 +144,11 @@ jobs:
           cmake --build build --target clientswitcher_settings_test
           build/psi/clientswitcher_settings_test
 
+      - name: Test inherited and per-account Watcher settings
+        run: |
+          cmake --build build --target watcher_settings_test
+          build/psi/watcher_settings_test
+
       - name: Test StopSpam challenge answer matching
         run: |
           cmake --build build --target stopspam_answer_test
