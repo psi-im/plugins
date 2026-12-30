@@ -1,5 +1,6 @@
 2026-12-30
 v0.6.2
+  * Replace raw stanza and .history logging with optional seven-day local notes in Psi history.
   * Store direct approvals in account contact settings. Preserve shared reset timing and separate room nicknames.
 
 2026-12-27

@@ -39,6 +39,8 @@
 #include "stanzasendinghost.h"
 
 #include "approvals.h"
+#include "historynote.h"
+#include <QFileInfo>
 #include "challengeanswer.h"
 #include "deferredstanzasender.h"
 #include "model.h"
@@ -89,15 +91,17 @@ class StopSpam : public QObject,
                  public IconFactoryAccessor,
                  public PluginInfoProvider,
                  public EventFilter,
+                 public HistoryAccessor,
                  public ContactSettingsAccessor,
                  public ContactInfoAccessor {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID "com.psi-plus.StopSpam" FILE "psiplugin.json")
     Q_INTERFACES(PsiPlugin OptionAccessor StanzaSender StanzaFilter AccountInfoAccessor ApplicationInfoAccessor
-                     PopupAccessor IconFactoryAccessor PluginInfoProvider EventFilter ContactInfoAccessor ContactSettingsAccessor)
+                     PopupAccessor IconFactoryAccessor PluginInfoProvider EventFilter ContactInfoAccessor ContactSettingsAccessor HistoryAccessor)
 
 public:
     StopSpam();
+    void setHistoryAccessingHost(HistoryAccessingHost *host) override { history_ = host; }
     void setContactSettingsAccessingHost(ContactSettingsAccessingHost *host) override { approvals.host = host; }
     virtual QString  name() const;
     virtual QWidget *options();
@@ -138,7 +142,7 @@ private:
     void updateCounter(const QDomElement &stanza, bool b);
     bool findAcc(int account, const QString &Jid, int &i);
     bool findMuc(int account, const QString &mucJid, const QString &nick, int &i);
-    void logHistory(const QDomElement &stanza);
+    HistoryAccessingHost *history_ = nullptr;
     bool processMuc(int account, const QDomElement &stanza);
 
     bool                          enabled;
@@ -402,6 +406,9 @@ void StopSpam::restoreOptions()
     ui_.sb_times->setValue(Times);
     ui_.sb_reset->setValue(ResetTime);
     ui_.cb_log_history->setChecked(LogHistory);
+    ui_.cb_log_history->setEnabled(history_ != nullptr);
+    ui_.pb_view->setVisible(appInfoHost && QFileInfo::exists(
+        appInfoHost->appProfilesDir(ApplicationInfoAccessingHost::DataLocation) + "/Blockedstanzas.log"));
     ui_.cb_enable_muc->setChecked(UseMuc);
     ui_.cb_block_privates->setChecked(BlockAll);
     ui_.cb_admin->setChecked(Admin);
@@ -598,34 +605,28 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
                     allow(account, valF);
                     stanzaHost->sendMessage(account, from, Congratulation, "StopSpam", "chat");
                     updateCounter(stanza, true);
-                    if (LogHistory)
-                        logHistory(stanza);
                     return true;
                 } else {
+                    if (LogHistory && !BodyText.isEmpty())
+                        StopSpamHistory::record(history_, account, stanza, tr("Blocked message: %1").arg(BodyText));
                     int i = BlockedJids.size();
                     if (findAcc(account, valF, i)) {
                         Blocked &B = BlockedJids[i];
                         if (B.count < Times) {
                             challenge(account, from, valF);
                             updateCounter(stanza, false);
-                            if (LogHistory)
-                                logHistory(stanza);
                             B.count++;
                             B.LastMes = QDateTime::currentDateTime();
                             return true;
                         } else {
                             if (QDateTime::currentDateTime().secsTo(B.LastMes) >= -ResetTime * 60) {
                                 updateCounter(stanza, false);
-                                if (LogHistory)
-                                    logHistory(stanza);
                                 return true;
                             } else {
                                 B.count   = 1;
                                 B.LastMes = QDateTime::currentDateTime();
                                 challenge(account, from, valF);
                                 updateCounter(stanza, false);
-                                if (LogHistory)
-                                    logHistory(stanza);
                                 return true;
                             }
                         }
@@ -634,8 +635,6 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
                         BlockedJids << B;
                         challenge(account, from, valF);
                         updateCounter(stanza, false);
-                        if (LogHistory)
-                            logHistory(stanza);
                         return true;
                     }
                 }
@@ -647,11 +646,11 @@ bool StopSpam::incomingStanza(int account, const QDomElement &stanza)
         if (stanza.tagName() == "presence") {
             QString type = stanza.attribute("type");
             if (type == "subscribe") {
+                if (LogHistory)
+                    StopSpamHistory::record(history_, account, stanza, tr("Blocked subscription request"));
                 challenge(account, from, valF);
                 stanzaHost->sendStanza(account, "<presence type=\"unsubscribed\" to=\"" + valF + "\" />");
                 updateCounter(stanza, false);
-                if (LogHistory)
-                    logHistory(stanza);
                 return true;
             } else
                 return false;
@@ -710,21 +709,6 @@ void StopSpam::updateCounter(const QDomElement &stanza, bool b)
 {
     ++Counter;
     psiOptions->setPluginOption(constCounter, QVariant(Counter));
-    QString path = appInfoHost->appProfilesDir(ApplicationInfoAccessingHost::DataLocation);
-    QFile   file(path + "/Blockedstanzas.log");
-    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        QString     date = QDateTime::currentDateTime().toString("dd.MM.yyyy hh:mm:ss");
-        QTextStream out(&file);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-        out.setCodec("UTF-8");
-#else
-        out.setEncoding(QStringConverter::Utf8);
-#endif
-        // out.seek(file.size());
-        out.setGenerateByteOrderMark(false);
-        out << date << Qt::endl << stanza << Qt::endl;
-    }
-
     if (!popup->popupDuration(POPUP_OPTION))
         return;
 
@@ -778,39 +762,6 @@ void StopSpam::close(int width, int height)
     Width  = width;
     psiOptions->setPluginOption(constHeight, QVariant(Height));
     psiOptions->setPluginOption(constWidth, QVariant(Width));
-}
-
-void StopSpam::logHistory(const QDomElement &stanza)
-{
-    QString folder   = appInfoHost->appHistoryDir();
-    QString filename = stanza.attribute("from").split("/").takeFirst() + QString::fromUtf8(".history");
-    filename.replace("%", "%25");
-    filename.replace("_", "%5f");
-    filename.replace("-", "%2d");
-    filename.replace("@", "_at_");
-    QFile file(folder + "/" + filename);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Append))
-        return;
-
-    QString time = QDateTime::currentDateTime().toString("|yyyy-MM-ddThh:mm:ss|");
-    QString type;
-    if (stanza.tagName() == "presence")
-        type = "3|";
-    else
-        type = "1|";
-    QString body = stanza.firstChildElement("body").text();
-    if (body.isEmpty())
-        body = "subscribe";
-    QString     outText = time + type + QString::fromUtf8("from|N---|") + body;
-    QTextStream out(&file);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    out.setCodec("UTF-8");
-#else
-    out.setEncoding(QStringConverter::Utf8);
-#endif
-    // out.seek(file.size());
-    out.setGenerateByteOrderMark(false);
-    out << outText << Qt::endl;
 }
 
 bool StopSpam::processMuc(int account, const QDomElement &stanza)
@@ -1043,9 +994,8 @@ QString StopSpam::pluginInfo()
         "When a user has passed, the test will send a re-authorization request. It should be noted in the "
         "messages that are sent back"
         " the security question was correctly answered.\n"
-        "The plugin keeps a log of blocked messages, which you can view through the plugin settings. The "
-        "\"Reset\" button deletes the log"
-        " and resets the counter of blocked messages.\n\n"
+        "Optional history entries for blocked direct messages expire after seven days. "
+        "Contact history preferences apply. Reset clears the counter.\n\n"
         "WARNING!!! Before registering a new transport, it is recommended to add its jid to transport exceptions. "
         "This is due to the fact"
         " that after the transport registration, authorization requests for all contacts will be sent and if the "

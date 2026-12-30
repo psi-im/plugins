@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "challengeanswer.h"
 #include "approvals.h"
+#include "historynote.h"
+
+struct Notes : HistoryAccessingHost {
+    int count = 0;
+    bool appendTemporaryNote(int account, const QString &jid, const QString &text, int ttl) override
+    {
+        ++count;
+        return account == 7 && jid == "peer@example.org" && text == "blocked" && ttl == 604800;
+    }
+};
 #include <QMap>
 
 struct Host : ContactSettingsAccessingHost {
@@ -74,5 +84,17 @@ int main()
     store.host = nullptr;
     if (!store.contains(1, jid, true) || store.save(1, jid))
         return 12;
-    return 0;
+    Notes notes;
+    QDomDocument doc;
+    auto stanza = doc.createElement("message");
+    stanza.setAttribute("from", jid + "/phone");
+    if (!StopSpamHistory::record(&notes, 7, stanza, "blocked") || StopSpamHistory::record(nullptr, 7, stanza, "blocked"))
+        return 13;
+    for (const auto &name : { "no-store", "no-permanent-store" }) {
+        const auto hint = stanza.appendChild(doc.createElementNS("urn:xmpp:hints", name));
+        if (StopSpamHistory::record(&notes, 7, stanza, "blocked"))
+            return 14;
+        stanza.removeChild(hint);
+    }
+    return notes.count == 1 ? 0 : 15;
 }
