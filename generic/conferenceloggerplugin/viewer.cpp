@@ -18,6 +18,7 @@
  */
 
 #include "viewer.h"
+#include "../logselectioncopy.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -26,7 +27,7 @@
 #include <QPushButton>
 #include <QTextStream>
 
-Viewer::Viewer(QString filename, IconFactoryAccessingHost *IcoHost, QWidget *parent) :
+Viewer::Viewer(QString filename, IconFactoryAccessingHost *IcoHost, OptionAccessingHost *options, QWidget *parent) :
     QDialog(parent), icoHost_(IcoHost), fileName_(filename)
 {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -39,6 +40,7 @@ Viewer::Viewer(QString filename, IconFactoryAccessingHost *IcoHost, QWidget *par
     pal.setColor(QPalette::Inactive, QPalette::Highlight, pal.color(QPalette::Active, QPalette::Highlight));
     pal.setColor(QPalette::Inactive, QPalette::HighlightedText, pal.color(QPalette::Active, QPalette::HighlightedText));
     textWid->setPalette(pal);
+    enableLogSelectionCopy(textWid, options);
     layout->addWidget(textWid);
     findBar                = new ConfLogger::TypeAheadFindBar(icoHost_, textWid, tr("Find"), this);
     QPushButton *Close     = new QPushButton(icoHost_->getIcon("psi/quit"), tr("Close"));

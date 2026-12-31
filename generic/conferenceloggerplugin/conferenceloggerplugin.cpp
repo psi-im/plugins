@@ -287,7 +287,7 @@ void ConferenceLogger::view()
 void ConferenceLogger::showLog(QString filename)
 {
     filename  = HistoryDir + "/" + filename;
-    Viewer *v = new Viewer(filename, IcoHost);
+    Viewer *v = new Viewer(filename, IcoHost, psiOptions);
     v->resize(Width, Height);
     if (!v->init()) {
         delete (v);

@@ -746,7 +746,7 @@ void StopSpam::view()
     else {
         const QString &&path
             = appInfoHost->appProfilesDir(ApplicationInfoAccessingHost::DataLocation) + "/Blockedstanzas.log";
-        viewer = new ViewLog(path, icoHost);
+        viewer = new ViewLog(path, icoHost, psiOptions);
         connect(viewer, &ViewLog::onClose, this, &StopSpam::close);
         if (!viewer->init())
             return;
