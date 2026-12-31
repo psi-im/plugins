@@ -28,10 +28,12 @@
 #include "iconfactoryaccessinghost.h"
 #include "typeaheadfind.h"
 
+class OptionAccessingHost;
+
 class ViewLog : public QDialog {
     Q_OBJECT
 public:
-    ViewLog(const QString &filename, IconFactoryAccessingHost *IcoHost, QWidget *parent = nullptr);
+    ViewLog(const QString &filename, IconFactoryAccessingHost *IcoHost, OptionAccessingHost *options, QWidget *parent = nullptr);
     bool init();
 
 private:

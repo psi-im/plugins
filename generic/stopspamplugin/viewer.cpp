@@ -18,6 +18,7 @@
  */
 
 #include "viewer.h"
+#include "../logselectioncopy.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,7 +27,7 @@
 #include <QPushButton>
 #include <QTextStream>
 
-ViewLog::ViewLog(const QString &filename, IconFactoryAccessingHost *IcoHost, QWidget *parent) :
+ViewLog::ViewLog(const QString &filename, IconFactoryAccessingHost *IcoHost, OptionAccessingHost *options, QWidget *parent) :
     QDialog(parent), icoHost_(IcoHost), fileName_(filename)
 {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -39,6 +40,7 @@ ViewLog::ViewLog(const QString &filename, IconFactoryAccessingHost *IcoHost, QWi
                    | Qt::CustomizeWindowHint);
     QVBoxLayout *layout = new QVBoxLayout(this);
     textWid             = new QTextEdit();
+    enableLogSelectionCopy(textWid, options);
     layout->addWidget(textWid);
     findBar                = new Stopspam::TypeAheadFindBar(icoHost_, textWid, tr("Find"), this);
     QPushButton *Close     = new QPushButton(icoHost_->getIcon("psi/quit"), tr("Close"));
